@@ -1,0 +1,30 @@
+// HTTP der Engine: nur das, was die Web-App braucht. WebSocket (ws.ts) auf demselben Server und
+// /api/battles/:id/history für den Chart-Backfill. Keine eigene Oberfläche (Entscheidung 05.09.2026).
+import { createServer, type ServerResponse } from "node:http";
+import { env } from "@cbm/domain/env";
+import type { MarketService } from "../market/service.ts";
+import { startRealtime } from "./ws.ts";
+
+export const PORT = env.ENGINE_PORT;
+
+function json(res: ServerResponse, obj: unknown, code = 200) {
+  res.writeHead(code, { "Content-Type": "application/json; charset=utf-8", "Access-Control-Allow-Origin": "*" });
+  res.end(JSON.stringify(obj, (_k, v) => (typeof v === "bigint" ? v.toString() : v)));
+}
+
+export function startServer(service: MarketService) {
+  const server = createServer((req, res) => {
+    const parts = new URL(req.url || "/", "http://x").pathname.split("/").filter(Boolean);
+    if (parts[0] === "api" && parts[1] === "battles" && parts[2] && parts[3] === "history") {
+      const h = service.history(parts[2]);
+      return h ? json(res, h) : json(res, { error: "not found" }, 404);
+    }
+    json(res, { error: "not found" }, 404);
+  });
+  const stopRealtime = startRealtime(server, service);
+  server.listen(PORT, () => console.log(`engine: ws://localhost:${PORT}  history: http://localhost:${PORT}/api/battles/:id/history`));
+  return () => {
+    stopRealtime();
+    server.close();
+  };
+}

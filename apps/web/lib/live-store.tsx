@@ -1,0 +1,97 @@
+'use client';
+// Minimaler Live-Store ohne neue Dependency: ein externer Store + useSyncExternalStore.
+// Ein WebSocket pro Tab (im Root-Layout gemountet); Seiten lesen per Hook.
+import { createContext, useContext, useEffect, useMemo, useSyncExternalStore, type ReactNode } from 'react';
+import type { BattleSummary, MarketState, WsMessage } from '@cbm/domain/types';
+import { connectWs, WS_URL, type WsStatus } from './ws-client.ts';
+
+export interface LiveState {
+  battles: Record<string, BattleSummary>;
+  markets: Record<string, MarketState>;
+  status: WsStatus;
+  /** Zeitpunkt der letzten Nachricht (ms), 0 ohne Verbindung */
+  lastMessageAt: number;
+}
+
+const EMPTY: LiveState = { battles: {}, markets: {}, status: 'connecting', lastMessageAt: 0 };
+const HISTORY_MAX = 400;
+
+/** Die Engine schickt je Tick nur den letzten Verlaufspunkt; volle Verläufe kommen mit dem Snapshot oder per /history. */
+const mergeTail = <P extends { t: number }>(prev: P[] | undefined, incoming: P[]): P[] => {
+  if (!prev || incoming.length !== 1) return incoming;
+  const last = incoming[0]!;
+  if (prev.length && prev[prev.length - 1]!.t >= last.t) return prev;
+  return [...prev.slice(-(HISTORY_MAX - 1)), last];
+};
+
+export const createLiveStore = (initial: LiveState = EMPTY) => {
+  let state = initial;
+  const listeners = new Set<() => void>();
+  const set = (next: LiveState) => {
+    state = next;
+    for (const l of listeners) l();
+  };
+  return {
+    getSnapshot: () => state,
+    subscribe: (l: () => void) => {
+      listeners.add(l);
+      return () => listeners.delete(l);
+    },
+    setStatus: (status: WsStatus) => set({ ...state, status }),
+    apply: (msg: WsMessage) => {
+      const t = Date.now();
+      switch (msg.type) {
+        case 'snapshot':
+          set({
+            ...state,
+            lastMessageAt: t,
+            battles: Object.fromEntries(msg.battles.map((b) => [b.battleId, b])),
+            markets: Object.fromEntries(msg.markets.map((m) => [m.battleId, m])),
+          });
+          break;
+        case 'battle': {
+          const b = msg.battle;
+          const merged = { ...b, history: mergeTail(state.battles[b.battleId]?.history, b.history) };
+          set({ ...state, lastMessageAt: t, battles: { ...state.battles, [b.battleId]: merged } });
+          break;
+        }
+        case 'market': {
+          const m = msg.market;
+          const merged = { ...m, priceHistory: mergeTail(state.markets[m.battleId]?.priceHistory, m.priceHistory) };
+          set({ ...state, lastMessageAt: t, markets: { ...state.markets, [m.battleId]: merged } });
+          break;
+        }
+        case 'removed': {
+          const battles = { ...state.battles };
+          const markets = { ...state.markets };
+          delete battles[msg.battleId];
+          delete markets[msg.battleId];
+          set({ ...state, lastMessageAt: t, battles, markets });
+          break;
+        }
+      }
+    },
+  };
+};
+
+export type LiveStore = ReturnType<typeof createLiveStore>;
+
+const Ctx = createContext<LiveStore | null>(null);
+
+export function LiveProvider({ children }: { children: ReactNode }) {
+  const store = useMemo(() => createLiveStore(), []);
+  // Cleanup schließt den Socket; StrictMode verbindet im Dev-Modus einmal neu, das ist korrekt und billig.
+  useEffect(() => connectWs(WS_URL, store.apply, store.setStatus), [store]);
+  return <Ctx.Provider value={store}>{children}</Ctx.Provider>;
+}
+
+export const useLive = (): LiveState => {
+  const store = useContext(Ctx);
+  if (!store) throw new Error('LiveProvider fehlt');
+  return useSyncExternalStore(store.subscribe, store.getSnapshot, () => EMPTY);
+};
+
+export const useLiveBattle = (battleId: string): { battle: BattleSummary | null; market: MarketState | null; status: WsStatus } => {
+  const s = useLive();
+  return { battle: s.battles[battleId] ?? null, market: s.markets[battleId] ?? null, status: s.status };
+};

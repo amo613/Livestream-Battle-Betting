@@ -1,0 +1,297 @@
+# PLAN.md — Creator Battle Markets
+
+Stand: 2026-09-04. Machbarkeit bewiesen (§2). Das hier ist der Bauplan. `CLAUDE.md` sagt, wie wir arbeiten.
+
+## 0. Entscheidungen auf einem Bildschirm
+
+| Thema | Entscheidung | Warum (kurz) |
+|---|---|---|
+| Produkt | Live-Markets auf TikTok-PK-Battles, ein Market pro Battle: „Wer gewinnt?“ Vor dem Ende handelbar. | Nativ, maschinenlesbar, 5-Minuten-Events. |
+| Oracle | Eigenes unsigniertes Polling von `feed`, `room/info`, `battle/info` alle 2 s als Basis für alle Battles. Headless-Browser-WS für die Top-10 nach Zuschauern, Euler-WS für die Top-3, beides als zweites/drittes Signal. | Discovery gibt es nur über den Feed. Polling kostet 2 Requests pro 2 s pro Battle; ein Browser-Tab kostet ~100–150 MB RAM pro Battle. WS ist ~0,4 s schneller, liefert aber dieselben Daten. Euler-Free-Tier zählt Connects (500/h). |
+| Pricing | Modell-verankerter virtueller CPMM („re-pegged CPMM“) mit abnehmender Tiefe L(τ) = L₀·√(τ/T): der Pool-Preis wird bei jedem Tick auf eine Mischung aus score-basierter Siegwahrscheinlichkeit und dem durch Flow verschobenen Pool-Preis neu zentriert. State und Interfaces sind von Anfang an so geschnitten, dass Phase 2 (pm-AMM-Kurve, On-Chain-Modell, signierte Ticks) ein Upgrade ohne Migration ist. | Bildet Live-Score und Handelsfluss ab; eine Integer-Wurzel pro Operation; expliziter Verlustdeckel fürs Haus; Phase 2 ist fest eingeplant (§3.6). |
+| Early Exit | Rückverkauf in denselben hausgedeckten Pool. | Immer liquide, keine Gegenpartei nötig, keine off-chain signierten Quotes. |
+| Chain | Solana, Anchor 1.x. Position-PDA pro (User, Market); keine Outcome-Mints im MVP. Keeper postet Ticks + Resolution. | Rent und Churn von Mints pro 5-Minuten-Market ist Verschwendung. |
+| Login | Privy (Social-Login + Embedded Wallet + externe Wallets wie Phantom/Solflare). Eigene Session-Key-Instruction im Programm, damit Trades kein Popup brauchen. Nutzer zahlen ihre Netzwerkgebühren selbst. | Privy-App existiert bereits, Setup aus Solana-Stock-Comparison übernehmbar; ein Anbieter für alles. |
+| Geld | Zuerst Devnet: eigener `tUSDC` + Devnet-SOL über einen Faucet-Button (1.000 tUSDC + 0,25 SOL pro Klick, 3 Klicks pro 6 h). Echtes USDC auf Mainnet erst nach dem rechtlichen Gate. | GGL behandelt Event-Kontrakte als Glücksspiel; ohne Einsatz kein Glücksspiel. Nutzer als eigener Fee-Payer heißt später kein Umbau. |
+| Web | Next.js 16 App Router, React 19, TypeScript, Zustand + TanStack Query, WebSocket von unserer Engine. | Standard-Stack 2026, kleines Team. |
+| Charts | Liveline (Quelle vendored, MIT) für den Live-Wahrscheinlichkeits-Chart und den A-vs-B-Score-Chart. | Bestaussehende Live-Linie; Marker, feste Y-Achse, Idle-Loop ergänzen wir. |
+| Design | Dunkles Live-Terminal (Redesign 05.09.2026 nach Claude-Design-Mockup): warmes Fast-Schwarz, Archivo (sehr schmal, fett) + Martian Mono, Säuregelb als einziger Aktions-Akzent, abgeschrägte Kanten statt Radien, Wahrscheinlichkeit ist der Held, zwei gleichwertige Seitenfarben, Layout bewegt sich nie. UI-Texte Englisch. Bann-Liste in §7. | Recherche: was preisgekröntes Design von KI-Slop trennt. |
+| Repo | npm-Workspaces-Monorepo wie Stock-Comparison: `apps/web`, `apps/engine`, `packages/domain`, `packages/db`, `programs/battle`. Ein Backend-Prozess im MVP. | Gleiche Struktur wie das Schwesterprojekt, Railway-Deploy-Muster übernehmbar, keine zusätzlichen Tools. |
+| Ratings | Elo pro Creator (K = 24, Multiplikator für Siegmarge) setzt den Eröffnungs-Prior p₀. | Billig, verstanden, wird mit jedem Battle besser. |
+
+## 1. Produkt
+
+**Ein Satz.** Nutzer sehen zwei TikTok-Creator fünf Minuten battlen und handeln darauf, wer gewinnt, während sich der Score bewegt; Positionen können jederzeit verkauft werden; das Ergebnis wird automatisch aus TikToks eigenen Battle-Daten gesettelt.
+
+**MVP-Umfang (Phase 1)**
+- Feed laufender Battles (automatisch entdeckt), jedes ein Market mit zwei Preisen, die sich zu 100 addieren.
+- Battle-Seite: beide Streams, Live-Scores, Wahrscheinlichkeits-Chart, Trade-Ticket, eigene Position, Verkauf mit einem Tap.
+- Onboarding ohne Wallet (Google/Apple), Spieltoken-Guthaben, Leaderboard nach Spieltoken-P&L.
+- Automatisch open → trade → suspend → resolve → claim, mit Void/Refund nach den Regeln unten.
+
+**Nicht im MVP.** Overtake-/Margin-/Target-Markets, Multi-way-Markets, Orderbuch, Echtgeld, Creator-Profile, Benachrichtigungen, Referral, Mobile-App. Alles als spätere Phasen in §10.
+
+**Market-Regeln (fix, bevor ein Market öffnet)**
+- Market = eine TikTok-`battle_id`, genau zwei Anchors, `battle_type === 1`.
+- Öffnet, wenn der Tracker das Battle laufend sieht mit ≥ 90 s Restzeit. Handel pausiert bei τ < 8 s (Entscheidung 05.09.2026: kein Halt mehr bei Score-Sprüngen, der Tick mit dem neuen Preis und StaleTick auf der Chain decken das ab). Schließt bei `end_time_ms`.
+- Gewinner = `battle_result[user].result === 0` aus `battle/info`. Nicht aus Scores abgeleitet.
+- Void (alle Positionen zum Einstandspreis erstattet): Unentschieden, `CUT_SHORT`, Room vor Ende offline, kein `battle_result` innerhalb 60 s nach Ende, Datenlücke > 30 s, nicht-1v1 spät erkannt.
+
+## 2. Oracle (bewiesen 2026-09-03, 36-Minuten-Lauf, 285 Battles)
+
+**Quellen und was sie liefern**
+
+| Quelle | Label | Liefert | Rolle |
+|---|---|---|---|
+| `GET webcast/feed/?channel_id=86&region=XX&max_time=` | `selfmade-poll` | 20 Live-Rooms pro Seite, `link_mic.linked_user_list`, Label „Co-host“ | Discovery |
+| `GET webcast/room/info/?room_id=` | `selfmade-poll` | `link_mic.battle_scores`, `battle_settings{battle_id, start_time_ms, duration, finished}`, `rival_anchor_id`, `stream_url` | Scores, Stream |
+| `GET webcast/battle/info/?room_id=` | `selfmade-poll` | `battle_id_str`, `battle_settings{status, end_time_ms, battle_type}`, `anchors_info` (Handles), `armies`, `battle_result{result 0 WIN/1 LOSE/2 DRAW, score, diamond_score}` | Identität, Ende, Ergebnis |
+| `GET www.tiktok.com/api-live/user/room/?uniqueId=` | `selfmade-poll` | Handle → room_id | Gegner-Stream |
+| `wss://ws.eulerstream.com?uniqueId=&apiKey=` | `euler-ws` | `{messages:[{type:"WebcastLinkMicBattle", data:{action:5}}]}` | Ende-Bestätigung |
+| Headless Chrome + CDP auf `/@user/live` | `browser-ws` | Protobuf-Frames → `WebcastLinkMicArmies`, `WebcastLinkMicBattle` | Ende-Bestätigung |
+
+Alle IDs sind int64: als Strings parsen (`quoteBigInts` in `src/http.ts`). Keine Cookies, keine Signatur.
+
+**Gemessen**: ~840 Rooms pro Scan über 15 Regionen, 25–50 gleichzeitige Battles, 95,1 % der abgeschlossenen Battles mit explizitem Ergebnis, `end_time_ms` gesetzt 97,5 %, 0 Unentschieden, 2,8 % Rooms vor Ende offline, ~23 % nicht-1v1, Ergebnis sichtbar Median 20 s (p10 8 s), keine echte Verlängerung in 285 Battles, Poll-Intervall p95 2,002 s, 0 % Fehler bei feed/battle_info, 5,9 % transiente `api_4003110` bei room_info (battle_info ist der Fallback für Scores via `armies.hostScore`).
+
+**Pipeline (liegt in `apps/engine/src/oracle/`)**
+1. `scanner`: alle 60 s, 15 Regionen × 3 Seiten, Kandidaten = Label „Co-host“ oder genau ein verlinkter User, nach Zuschauern sortiert.
+2. `qualifier`: `room/info` pro Kandidat; Tracker starten, wenn `battle_scores.length ≥ 2 && finished !== 1`. Deckel 50 Tracker; ein Tracker pro `battle_id` (Gegner-Room wird übersprungen).
+3. `tracker`: alle 2 s `room/info` + `battle/info`; gibt typisierte `BattleTick`- und `BattleEvent`-Records aus; schreibt JSONL-Snapshots; übergibt ans nächste Battle im selben Room; stoppt nach 90 s Leerlauf.
+4. `resolver`: bei `battle_result` → `Resolution{battleId, winnerUserId, scores, endTimeMs, snapshotHash}`; bei Void-Bedingungen → `Void{reason}`. Bestätigungsquellen hängen `endSeenAt` für den Audit-Trail an.
+5. `keeper`: macht aus Ticks `post_tick`- und aus Resolutions `resolve`-/`void`-Transaktionen (§5). Postet einen Tick nur, wenn sich `p_model` um ≥ 1 Punkt bewegt hat oder 5 s vergangen sind.
+
+Der aktuelle `src/`-Recorder ist diese Pipeline ohne Keeper; er zieht in Phase 1 nach `apps/engine`.
+
+## 3. Market-Mechanik
+
+### 3.1 Fair-Value-Modell (off-chain, in `packages/domain/pricing`)
+Die Score-Differenz verhält sich wie eine Brownsche Bewegung (Modell nach Stern 1994, genutzt im In-Play-Sportwetten-Pricing). Mit τ Sekunden Restzeit, Vorsprung l = score_A − score_B und Battle-Länge T = 301:
+
+    p_model = f + (1 − 2f) · Φ( (l + μ·τ) / (σ_eff · √τ) )
+
+- σ_eff = σ₀ · √(rate): Volatilität skaliert mit der Ø-Punkte-Rate seit Battle-Start (beide Seiten), Untergrenze 0,5 Pkt/s. Fit 05.09.2026 auf 3.546 Battles (15.830 Stichproben, 20 % Holdout): σ₀ = 2,5.
+- f(τ) = Comeback-Sockel, abhängig von der Restzeit: f(τ) = 0,12 + 0,10·τ/T, p_model bleibt immer in [f(τ), 1 − f(τ)]. Befund 05.09.2026: ein Vorsprung ist viel klebriger als ein reiner Random Walk (σ₀ 2,5 statt 57), aber ein Teil der Battles kippt trotzdem, und zwar früh im Battle öfter (22 % bei τ = T) als am Ende (12 %, Geschenk-Schub in den letzten Sekunden). Log-Loss auf dem Holdout 0,5027; der feste Sockel 14 % mit σ₀ = 8 vom 04.09. lag bei 0,5098, die Basis 50 % bei 0,693. Der scharfe Kern macht den Preis stufig (kleiner Vorsprung ⇒ schnell nahe 1 − f), die Kalibrier-Buckets zeigen aber, dass genau das stimmt: mit σ₀ = 8 war das Modell in den 30-%-Buckets zu vorsichtig (29 % vorhergesagt, 18 % realisiert bei τ = 30 s).
+- μ = σ_eff · Φ⁻¹((p₀ − f)/(1 − 2f)) / √T kodiert den Elo-Prior p₀, sodass er mit Battle-Fortschritt verblasst. Solange keine Ratings existieren: p₀ = 0,5 und μ = 0.
+- Datenbasis: `data/scores/<battleId>.jsonl` (Zeit + beide Scores je Poll, Meta + Ergebnis am Ende, ~7 KB je Battle). Der Tracker schreibt genau das; `apps/engine/scripts/calibrate.ts` fittet σ₀ und f in unter einer Sekunde.
+- Kalibrierziel: 8.000 vs 4.000 bei 60 s Restzeit soll p ≈ 0,90 ergeben.
+
+### 3.2 Pool (on-chain)
+Virtueller CPMM mit Tiefe L und Reserven R_A · R_B = L². Preis p_A = R_B / (R_A + R_B).
+
+- **Abnehmende Tiefe (schon in Phase 1):** L(τ) = L₀·√(τ/T). Bei jedem Tick wird L aus L₀ und der Restzeit neu berechnet, bevor die Reserven gesetzt werden. Effekt: je näher das Ende, desto mehr Slippage pro Trade. Das ist der wertvollste Teil von Paradigms pm-AMM-Ergebnis, kostet eine Multiplikation und sichert zusammen mit der Gebührenrampe die 2-s-Oracle-Latenz ab.
+- Eröffnung: L = L₀, p_target = p₀ → R_A = L·√((1−p₀)/p₀), R_B = L·√(p₀/(1−p₀)).
+- Tick (Keeper postet `score_A, score_B, τ, p_model`, das Programm prüft 0,01 ≤ p_model ≤ 0,99 und das Vorzeichen):
+
+      L = L₀·√(τ/T)
+      p_target = w(τ)·p_model + (1 − w(τ))·p_pool
+      w(τ) = w₀ + (1 − w₀)·(1 − τ/T)      mit w₀ = 0,5, und w = 1 für τ < 15 s
+      R_A, R_B aus p_target und dem neuen L berechnet
+
+  Handelsfluss verschiebt den Preis zwischen den Ticks; die Verschiebung klingt zum Ende hin Richtung Modell ab, sodass eine veraltete Flow-Bewegung nie bis zur Schlusssirene überlebt.
+- Kauf von A mit c Collateral (nach Gebühr): R_B += c; A_out = R_A + c − L²/R_B; R_A = L²/R_B.
+- Verkauf von s Anteilen A: (R_A + s − c)(R_B − c) = L² nach c lösen (eine Integer-Wurzel). Das ist der Early Exit.
+- Gebühr = 1 % Basis (Plattform, House-Vault) + Rampe 3 %·(1 − τ/T)² (bleibt im Pool). Steigt zum Ende und bezahlt die 2-s-Oracle-Latenz.
+- Trades referenzieren die aktuelle `tick_id` und werden gegen die Reserven dieses Ticks bepreist; ist inzwischen ein neuer Tick gelandet, wird der Trade abgelehnt (Client wiederholt). Das ist die Betfair-artige In-Play-Verzögerung, umgesetzt als „kein Handel auf veraltetem Preis“.
+
+### 3.3 Risikokontrollen (On-Chain-State)
+- Exposure-Deckel fürs Haus: liability_X = shares_out_X − collateral_in; wenn max liability > E_max (0,4·L), werden nur noch liability-reduzierende Trades angenommen.
+- Deckel pro Trade 10 % von L. Pause nur bei τ < 8 s.
+- Nutzer dürfen dem Creator giften, auf den sie gewettet haben; der Modell-Anker begrenzt das von selbst (der Score bewegt den Preis gegen weitere Käufe) und E_max deckelt das Haus.
+
+### 3.4 Startparameter
+T = 301, L₀ = 3–5 × erwartetes Volumen pro Battle, w₀ = 0,5, E_max = 0,4·L₀, Gebühr wie oben, σ₀ = 2,5, f(τ) = 0,12 + 0,10·τ/T, Rate-Untergrenze 0,5 (Fit 05.09.2026). Kalibrier-Buckets 10/30/50/70/90 % je Restzeit liegen innerhalb ±6 Punkte; 8.000 vs 4.000 bei 60 s ⇒ 86 % (der Sockel, nicht 90 %, weil die Daten es so zeigen).
+
+### 3.5 Creator-Rating
+`creators.rating` Elo, Start 1500. p₀ = 1 / (1 + 10^((R_B − R_A)/400)). Nach jedem aufgelösten 1v1: K = 24 × ln(1 + |l| / total) als Margen-Multiplikator. Voids aktualisieren nicht. Phase 2 ergänzt eine zweite Dimension (Neigung zu Schluss-Schüben), die σ_eff pro Creator speist.
+
+### 3.6 Phase 2 ist fest eingeplant: der Mechanik-Upgrade-Pfad
+Phase 1 baut die einfache Kurve im richtigen Rahmen. Phase 2 ist kein „vielleicht“, sondern der geplante zweite Schritt, sobald Phase 1 die Daten liefert, die Phase 2 braucht (kalibriertes σ, echtes Volumen, beobachtete Ausnutzung des Hauses).
+
+**Phase 2 enthält**
+1. **pm-AMM-Kurve** statt CPMM, zentriert auf p_model, mit derselben L(τ)-Schrumpfung. Φ/φ als 256-Einträge-Lookup-Tabellen mit linearer Interpolation (~1–2k CU). Vorteil: das Haus verliert über das Battle gleichmäßig statt am Ende stark (Paradigm 2024, Moallemi et al. 2026).
+2. **p_model on-chain** aus Roh-Scores berechnet, damit niemand der Keeper-Mathe vertrauen muss.
+3. **Signierte Oracle-Payloads** (Ed25519-Introspection) und ein **zweiter Keeper** für die Auflösung mit Dispute-Fenster.
+4. **Volatilitätsgebühren** (Spread weitet sich, wenn sich der Score schnell bewegt) und **σ₀ pro Creator** aus dessen Historie.
+5. **SPL-Outcome-Tokens und optionales Orderbuch-Overlay**, sobald der natürliche Flow den Pool übersteigt; der AMM bleibt der Backstop.
+
+**Damit Phase 2 ein Upgrade ohne Migration ist, gilt schon in Phase 1**
+- `Market` trägt `curve_type` (Enum: `Cpmm` jetzt, `PmAmm` später), `l0` statt festem L, und Reservefelder für den Kurvenwechsel. Ein Upgrade setzt `curve_type` um; bestehende Märkte laufen mit ihrer Kurve aus.
+- `post_tick` nimmt einen `TickPayload`-Struct (`score_a, score_b, tau, p_model, tick_id`), nicht lose Argumente. Die Signaturprüfung von Phase 2 hängt sich an den Struct, ohne Layout oder Aufrufer zu ändern.
+- Positionen sind PDAs, keine Tokens. SPL-Outcome-Tokens kommen als Wrapper obendrauf, der bestehende Positionen 1:1 abbildet.
+- Das Fair-Value-Modell lebt in `packages/domain/pricing` als reine Funktion mit Tests. On-Chain-Berechnung in Phase 2 ist eine Portierung derselben Funktion, keine Neuentwicklung.
+- Gebührenparameter (`fee_base`, `fee_ramp`) liegen in `Config`, nicht im Code. Volatilitätsgebühren ergänzen ein Feld, kein Programm-Redesign.
+
+**Warum nicht die Alternativen**
+LMSR braucht exp/ln pro Trade und verliert seine Verlustschranke, sobald wir q neu zentrieren. Orderbücher (Polymarket/Monaco) sind bei unseren Volumina leer. Reines Parimutuel kann keinen Early Exit bepreisen. Das pm-AMM sofort zu bauen hieße, die komplizierteste Variante blind zu bauen und mit echten Daten umzubauen; genau das vermeiden wir.
+
+## 4. Architektur und Repo-Layout
+
+**Prinzip.** Wenige Prozesse, harte Grenzen zwischen Modulen. Zwei Deployables im MVP: `engine` (Oracle + Market Engine + Keeper + WebSocket) und `web`. `engine` erst aufteilen, wenn ein gemessener Grund auftaucht (z. B. Oracle-CPU vs. WS-Fan-out). Struktur und Tooling folgen Solana-Stock-Comparison (npm Workspaces, `tsconfig.base.json`, Dockerfile pro Service, `railway.*.json`, `.env.local` ohne dotenv).
+
+```
+apps/
+  engine/                 Node 24, ein Prozess, Railway (Dockerfile.engine)
+    src/
+      oracle/             scanner, qualifier, tracker, resolver  (zieht aus ./src um)
+      market/             Market-Lebenszyklus: open/suspend/resolve/void, Elo-Update, Claim-Crank
+      keeper/             baut + sendet Solana-Transaktionen (post_tick, resolve, void, open, faucet)
+      realtime/           WebSocket-Server: Battle- + Market-State-Fan-out
+      adapters/           tiktok.ts, euler.ts, browser.ts, solana.ts, db.ts  (eine Datei pro externem System)
+      main.ts
+  web/                    Next.js 16, Railway (Dockerfile.web), Port 3200
+    app/                  Routen: / (Feed), /b/[battleId] (Battle), /me (Portfolio), /leaderboard, api/faucet, api/tx/*
+    features/             feed/, battle/, trade/, portfolio/, account/ (Privy, aus Stock-Comparison)
+    components/chart/     vendored Liveline
+    lib/                  privy-service + privy-root (lazy Root), auth (jose/JWKS), session-key, ws-client, arcjet
+packages/
+  domain/                 reines TS, null Dependencies, voll getestet: Typen, Pricing (p_model, CPMM-Mathe), Elo, Void-Regeln, ID-Helfer, IDL-Kopie + Program-Wrapper
+  db/                     Drizzle-Schema + Migrationen (Postgres auf Railway), Pool-Singleton
+programs/
+  battle/                 Anchor-Programm (Rust); Tests in tests/battle/ auf LiteSVM
+```
+
+**Schichtung innerhalb von `engine`** (statt model → service → controller → middleware → route):
+
+    domain (packages/domain, rein)  ←  services (oracle, market, keeper)  ←  adapters (I/O)  ←  transport (realtime)
+
+- `domain` importiert nie I/O. Alles mit einer Formel oder einer Regel lebt hier und hat Tests.
+- `services` orchestrieren: nehmen typisierte Records an, rufen Domain-Funktionen, geben typisierte Records an Adapter.
+- `adapters` sind die einzigen Dateien, die URLs, RPC-Endpunkte, SQL kennen. Ein Modul pro externem System.
+- `transport` ist dünn: State serialisieren, per WS pushen. Keine Logik.
+- Keine Controller-/Middleware-Schichten: im MVP gibt es keine REST-API. `web` liest per WS + wenige Next.js-Route-Handler auf Basis von `packages/db`.
+
+**Datenfluss.** TikTok → oracle → `BattleTick` → market service → keeper (`post_tick`) und realtime (push) → web. Trades: web → mit Session-Key signierte Tx → Solana → Helius-Webhook → `packages/db` (Positionen, Trades) → realtime. Resolution: oracle → market → keeper (`resolve`) → Webhook → db → Nutzer `claim`.
+
+## 5. Chain (packages/program)
+
+**LP-Vault (ein globaler, nicht einer pro Markt) — mit Einzahlern und Gebührenbeteiligung, schon im MVP**
+Das Geld, das Nutzer für Anteile zahlen, muss irgendwo liegen, das das Programm kontrolliert. Das ist der Vault: eine PDA als Token-Authority mit vier SPL-Token-Konten, exakt das Muster aus Solana-Stock-Comparison (`LpVault`-PDA + signierter Transfer-CPI). Die Gegenpartei aller Märkte ist der LP-Pool: wer einzahlt, stellt die Haus-Liquidität und bekommt dafür den LP-Anteil der Gebühren und das Netto-Ergebnis des Hauses.
+- `liquidity_vault`: LP-Kapital = Bankroll, aus dem Nettogewinne der Nutzer bezahlt werden. Wir zahlen als erste LP ein (Devnet: tUSDC), jeder andere kann ebenfalls.
+- `collateral_vault`: alle Einsätze aller Nutzer über alle Märkte.
+- `fee_vault`: LP-Anteil der Gebühren, per Akkumulator auf die LP-Anteile verteilt.
+- `treasury` (ATA der Config-PDA, nie eine Nutzer-Wallet, siehe Gotcha in Stock-Comparison): Protokoll-Anteil der Gebühren.
+Accounts und Instructions 1:1 aus Stock-Comparison übernommen: `LpVault {owned_liquidity_usd, total_locked_usd, total_shares, fee_pool_usd, acc_fee_per_share (Skala 1e12), lock_seconds, max_utilization_*_bps, min_deposit_usd, _padding}`, `LpPosition {shares, principal_usd, fee_checkpoint, fees_claimed_usd, unlock_ts}`, `init_lp_vault`, `deposit_lp(amount, min_shares_out)`, `withdraw_lp(shares, min_amount_out)`, `claim_lp_fees()`. Gebührensplit in `Config`: `protocol_fee_share_bps` (Treasury), Rest an LPs; `book_fee` und `pending_lp_fees` wie dort. Anteile = `amount · total_shares / nav`, NAV = `owned_liquidity − open_exposure_usd` (Summe der tatsächlichen Exposure aller offenen Märkte, vom Programm bei jedem Trade fortgeschrieben und beim Settle abgezogen; `total_locked` ist nur der Deckel Σ E_max für die Öffnungsregel). Erster Deposit min. 100 tUSDC, Withdraw-Gebühr 10 bps bleibt im Vault, Withdraw nur bis `owned − total_locked` und unter `max_utilization_withdraw_bps`.
+`total_locked_usd` bedeutet bei uns: Summe der E_max aller offenen Märkte. Ein Markt darf nur öffnen, wenn `total_locked + E_max ≤ owned · max_utilization_open_bps`.
+Ablauf pro Markt: Kauf = tUSDC vom Nutzer in `collateral_vault`. Verkauf = zurück an den Nutzer. Nach der Auflösung zahlt `claim` 1 tUSDC pro Gewinner-Anteil aus `collateral_vault`; fehlt Geld (Nutzer haben netto gewonnen), zieht das Programm die Differenz aus `liquidity_vault`; ist Geld übrig (Nutzer haben netto verloren), wandert der Überschuss in `liquidity_vault`. Beim `resolve`/`void` wird der Markt aus `total_locked` ausgebucht und das Netto-Ergebnis auf `owned_liquidity_usd` gebucht. Die Buchhaltung pro Markt (`collateral_in`, `shares_out`, Liability) steht im `Market`-Account.
+UI: eine Vault-Seite (`/vault`) mit Deposit/Withdraw/Claim, NAV, eigenem Anteil, 7-Tage-APR aus Snapshots, wie `vault-panel.tsx` in Stock-Comparison; Snapshots schreibt die Engine alle 5 Minuten.
+
+**Accounts**
+- `Config`: Admin, Keeper-Pubkey, Vault-PDA, Collateral-Mint, Gebührenparameter (`fee_base`, `fee_ramp`), E_max-Verhältnis, `default_curve_type`, `_padding` für spätere Felder (Upgrade-Regel wie in Stock-Comparison: neue Felder verbrauchen Padding, `LEN` bleibt gleich).
+- `Market` (PDA nach battle_id): Creator A/B, Status {Open, Suspended, Resolved, Void}, `curve_type`, `l0`, L (aktuell, aus L(τ)), R_A, R_B, p_model, tick_id, τ, Start/Ende ms, shares_out_A/B, collateral_in, winner, Reservefelder für Phase 2.
+- `Position` (PDA nach Market + User): shares_A, shares_B, cost_basis; wird beim Claim geschlossen, um Rent zurückzuholen.
+- `Session` (PDA nach User + Session-Pubkey): Ablauf, Programm-Allowlist, Ausgabendeckel. Der Nutzer signiert einmal mit der Haupt-Wallet; der Browser signiert Trades mit dem Session-Key.
+
+**Instructions**: `init_config`, `init_lp_vault`, `deposit_lp`, `withdraw_lp`, `claim_lp_fees`, `open_market`, `post_tick(TickPayload)`, `suspend`/`resume`, `buy`, `sell`, `resolve`, `void`, `claim`, `create_session`, `revoke_session`, `update_config`. Jede Instruction boxt ihre Accounts (`Box<Account<…>>`), Stack-Gotcha aus Stock-Comparison. `TickPayload = {score_a, score_b, tau, p_model, tick_id}`; Phase 2 hängt die Signaturprüfung an diesen Struct.
+
+**Mathe**: u128, eine Integer-Wurzel pro buy/sell/tick, plus L(τ) = L₀·√(τ/T) pro Tick. Ziel < 30k CU pro Instruction. Kurvenlogik hinter `curve_type` gekapselt, damit Phase 2 die pm-AMM-Kurve daneben stellt statt den CPMM zu ersetzen.
+
+**Keeper**: ein Hot-Key in der `engine`-Env, mit SOL gefundet. Phase 3: Ed25519-signierte Payloads mit einem zweiten Keeper für die Resolution.
+
+**Auszahlung**: Alles Collateral liegt im Vault-PDA des Markts (ein Pool, keine Direktüberweisungen zwischen Nutzern). Jeder Gewinner-Anteil ist nach der Auflösung genau 1 Einheit wert; die Gegenpartei ist der Haus-Pool. Auszahlung per `claim` pro Nutzer (eine Transaktion pro Nutzer, damit gibt es kein Limit an Empfängern pro Transaktion). Zusätzlich crankt der Keeper nach der Auflösung Claims in Batches von 10–20 pro Transaktion, damit Nutzer nicht klicken müssen; das manuelle `claim` bleibt immer möglich. Void = Refund zum Einstandspreis über denselben Weg.
+
+**Netzwerkgebühren**: Nutzer zahlen ihre Solana-Fees selbst (~0,001 $ pro Trade). Kein Fee-Sponsoring, damit später nichts umgebaut werden muss. Dafür gibt der Faucet-Button neben tUSDC auch Devnet-SOL aus (§ Spieltoken). Der Session-Keypair im Browser ist Fee-Payer der Trade-Transaktionen und bekommt dafür beim Erstellen der Session einen kleinen SOL-Betrag (z. B. 0,01 SOL) von der Haupt-Wallet; das Collateral kommt weiterhin aus der Haupt-Wallet, autorisiert über die Session-PDA.
+
+**Handelsgebühr**: 1 % Basis auf jeden Trade an den House-Vault (Plattformumsatz) plus eine Endphasen-Rampe (0 % → 3 % in den letzten 60 s), die im Pool bleibt und die Oracle-Latenz absichert. Beide Werte in `Config`.
+
+**Tests**: LiteSVM unter vitest für jede Instruction (Muster aus Stock-Comparison `tests/perp/`), inkl. E_max, Ablehnung veralteter Ticks, Void-Refunds, Vault-Abrechnung bei Netto-Gewinn und Netto-Verlust; Devnet für den Wallet-Provider-Test. Kein lokaler Validator.
+
+**Toolchain**: Anchor 1.1.x mit `@anchor-lang/core` als Client (mit dem dokumentierten Dual-Build-Workaround aus Stock-Comparison), `@solana/web3.js` v1 für Transaktionen, `@solana/kit` nur für Privys RPC-Objekte. Kein Codama im MVP: IDL wird wie in Stock-Comparison per Script nach `packages/domain` kopiert.
+
+**Spieltoken und Faucet**: eigener Devnet-SPL-Mint `tUSDC` (6 Dezimalen wie USDC), Mint-Authority bei uns, unbegrenzt prägbar. Ein Faucet-Button in der App: pro Klick 1.000 tUSDC + 0,25 Devnet-SOL, maximal 3 Klicks pro 6 Stunden pro Nutzer (also 3.000 tUSDC + 0,75 SOL). Die Route ist an den Privy-Login gebunden und über Arcjet rate-limitiert. Das Devnet-SOL kommt aus einer eigenen Reserve-Wallet, die wir über den Devnet-Airdrop laufend auffüllen (Airdrop-Limits gelten pro Aufruf, deshalb reserviert der Keeper regelmäßig nach). Gleiches Programm, gleicher Client; Mainnet-USDC ändert später nur `Config.collateral_mint`.
+
+## 6. Web-App
+
+- Next.js 16 App Router, React 19, TypeScript strict, Tailwind nur als Token-Schicht (keine Default-Palette), Zustand für Live-State, TanStack Query für DB-Reads, WebSocket-Client mit Reconnect.
+- Login: Privy v3 (`@privy-io/react-auth`, Solana-only, `loginMethods: email/google/wallet`, Embedded Wallet `createOnLogin: users-without-wallets`, externe Connectors mit `shouldAutoConnect: false`). Übernommen aus Stock-Comparison: `privy-providers.tsx`, der lazy gemountete Privy-Root (`privy-service.ts` + `privy-root.tsx`, hält ~660 kB aus dem Hauptbundle), `lib/auth.ts` (Verifikation des `privy-id-token` per jose/JWKS, kein Privy-Server-SDK), `features/account/wallets.ts`, `lib/tx.ts` und die Confirm-by-Polling-Helfer. Env: `NEXT_PUBLIC_PRIVY_APP_ID`, `NEXT_PUBLIC_PRIVY_CLIENT_ID`, `PRIVY_APP_SECRET`. Allowed Origins in Privy: `http://localhost:3200` und später die Railway-Domain.
+- Zwei Signierwege: (1) **Privy-Signatur** für seltene Transaktionen: Session erstellen, Claim (falls nicht gecrankt), Faucet-Empfang braucht keine. Ablauf wie in Stock-Comparison: Server baut, Client signiert per Privy, Server sendet und bestätigt. (2) **Session-Key** für Trades: der Browser hält einen Session-Keypair, signiert `buy`/`sell` lokal in 0 ms und sendet direkt an den RPC; kein Popup, keine Server-Runde. Optimistischer Fill beim Senden, Abgleich bei `confirmed`.
+- Arcjet (`@arcjet/next`, Env `ARCJET_KEY`, `ARCJET_ENV`) als Middleware/Proxy: `shield` überall, `tokenBucket`-Rate-Limit nur auf der Faucet-Route (pro Privy-User-ID). `detectBot` wird konfiguriert, aber nirgends aktiviert: Bots dürfen handeln.
+- Web-App läuft lokal auf Port 3200, Engine auf 3210 (nur WebSocket und History-Route, keine eigene Oberfläche; die alte Recorder-UI wurde am 05.09.2026 entfernt).
+- Seiten: Feed (`/`, alle getrackten Battles mit Streams), Battle (`/b/[battleId]`), Portfolio (`/me`: offene Positionen, Historie aller Käufe/Verkäufe, realisierter und unrealisierter Gewinn/Verlust pro Battle und gesamt), Leaderboard. Keine Marketing-Seiten im MVP.
+- Trade-Flow: der Client baut die Transaktion mit `tick_id` und `max_price` (Slippage-Toleranz). Ändert sich der Preis, bevor die Transaktion landet, lehnt das Programm ab und die UI zeigt den neuen Preis zur Bestätigung. Nichts wird zu einem veralteten Preis ausgeführt. Mit Session-Key gibt es kein Popup: einmal „Trading für 24 h erlauben“ signieren, danach signiert der Browser lokal.
+- Realtime: Engine pusht `{battle, market, prices}` bei jedem Tick; der Client interpoliert zwischen Ticks.
+- Streams: FLV-Pull-URL aus `room/info` via mpegts.js, standardmäßig stumm, beide Seiten. Ein „Auf TikTok ansehen“-Link ist immer da, damit der Player ohne Redesign entfernt werden kann.
+
+**Liveline**: `src/` (MIT) nach `apps/web/src/components/chart/liveline/` vendoren. Ergänzen: `markers` (Battle-Ende, eigene Trades), feste `yDomain` (0–100 für Wahrscheinlichkeit), ein Idle-Check, der den rAF-Loop stoppt, wenn sich nichts ändert, `timeAxis={false}` für Sparklines. Detail-Chart = zwei `Liveline`-Instanzen: Wahrscheinlichkeit (eine Serie, `referenceLine 50 %`) und Scores (zwei Serien A/B). Feed-Zeilen nutzen Sparklines nur im Sichtbereich (IntersectionObserver).
+
+## 7. Design-Brief
+
+**Bann-Liste (jedes davon liest sich als generiert):** ungetuntes Inter/Space Grotesk/Instrument Serif, kursives Serif-Wort in einer Sans-Headline, Lila-zu-Cyan-Verläufe, Glassmorphism, Bento-Grids, farbige Glows und Schatten, einheitlicher 16-px-Radius auf allem, zentrierter Hero + drei Feature-Cards, nummerierte „01 02 03“-Schritte, Eyebrow-Labels mit Punkten, Emojis als Icons, Fade-in beim Scrollen, Hover-Bounce, Grün/Rot für irgendetwas außer P&L, vage Texte, Stock-Bilder.
+
+**Regeln**
+1. Die Wahrscheinlichkeitszahl ist der Held. Eine große Tabellenziffer pro Seite; der Chart erklärt sie, der Score begründet sie.
+2. Zwei Seiten, zwei gleichwertige Farbtöne (Koralle vs. Cyan, gleiche Leuchtdichte). Grün/Rot gibt es nur für P&L.
+3. Ein Aktions-Akzent (Säuregelb #D6FF3F) für Trade-Button, aktiven Tab und Badges. Live-Indikator ist ein scharlachroter Punkt. Sonst nichts Gesättigtes.
+4. Warmes Fast-Schwarz (#0A0A09) mit Hairlines (#221F1C), keine Radien und keine Schatten, Kanten werden per Clip-Path abgeschrägt. Hierarchie über Leuchtdichte.
+5. Schrift: Archivo (variable Breite, Headlines bei wdth 62 / wght 900 in Versalien) + Martian Mono für Zahlen und Labels (9 px, .14em Laufweite). `tabular-nums slashed-zero` überall, wo Zahlen stehen.
+6. Zahlen ticken, Layout bewegt sich nie. Ziffern-Container mit fester Breite, rollende Ziffern 200–300 ms, null Reflow.
+7. Ein Lerp für den ganzen Bildschirm: Chart-Spitze, Preis-Pill, Score-Balken, Momentum-Streifen teilen sich ein Easing.
+8. Chart = Liveline: 2-px-Monotone-Spline, weiche Fläche, Tip-Pill, gestrichelte 50-%-Mittellinie, 5:00-Fenster, Countdown am rechten Rand. Keine Candles, kein Volumen.
+9. Momentum als vorzeichenbehaftete Fläche (Sofascore-Stil), die zeigt, wer gerade drückt.
+10. Flash, halten, abklingen: bei einem Score-Sprung blitzt die Zahl der Seite in ihrem Farbton und hält ~1 s.
+11. Der Countdown ist das einzige Element, das mit der Zeit die Farbe ändert: neutral → Amber bei 60 s → Rot bei 10 s.
+12. Trade in zwei Taps: zwei Preis-Buttons, Vorgabebeträge, Auszahlung angezeigt, bestätigen. Ticket rechts angedockt am Desktop, Bottom-Sheet auf Mobile.
+13. Feed-Zeilen lesen sich in unter einer Sekunde: Avatare, Scores, Split-Balken, beide Preise, Restzeit, Volumen. Dicht, ausgerichtet, keine Cards.
+14. Mobile-first (Nutzer kommen von TikTok am Handy): unter 1040 px gestapelt, Ticket unter dem Inhalt, Bottom-Bar mit denselben sechs Einträgen. Ein Theme, bewusst dunkel (kein Light-Theme).
+
+Design-Tokens werden einmal in `apps/web/app/tokens.css` definiert und nirgendwo sonst. Alle UI-Texte Englisch, Zahlen en-US.
+
+## 8. Datenmodell (packages/db, Postgres)
+
+- `creators(user_id pk, display_id, nickname, avatar, rating, battles, wins, updated_at)`
+- `battles(battle_id pk, room_id, creator_a, creator_b, start_ms, end_ms, duration_s, status, winner, void_reason, final_score_a, final_score_b, snapshot_hash)`
+- `ticks(battle_id, t, score_a, score_b, tau, p_model, source)` — nach Tag partitioniert, 30 Tage aufbewahrt
+- `markets(battle_id pk, pubkey, status, l, p_open, p_last, volume, fees, resolved_tx)`
+- `vault_snapshots(t, owned_liquidity, total_shares, nav_per_share, fee_pool, total_locked)` — alle 5 min, Basis für die APR-Anzeige
+- `faucet_grants(user_id, t, tusdc, sol)` — für das 3-pro-6-h-Limit
+- `trades(sig pk, market, user, side, kind buy|sell, shares, collateral, price, tick_id, t)`
+- `positions(market, user, shares_a, shares_b, cost_basis, claimed)` — Spiegel der Chain für schnelle Reads
+- `sessions(user, session_pubkey, expires_at)`
+- `events(t, type, battle_id, payload)` — der Oracle-Audit-Trail (was heute `data/events.jsonl` ist)
+
+Die Chain ist die Quelle der Wahrheit für Guthaben; Postgres ist ein Read-Model, gespeist durch Helius-Webhooks.
+
+## 9. Spielgeld zuerst und das rechtliche Gate
+
+- Phase 1–3 laufen auf Devnet mit dem `BATTLE`-Spieltoken. Kein Kauf, keine Auszahlung, Belohnungen rein kosmetisch. Nach §3 GlüStV 2021 gibt es kein „Entgelt“, also kein Glücksspiel.
+- Alters-Selbstauskunft und IP-Geo-Gate ab Tag eins (billig, und Pflicht, sobald ein Wert im Spiel ist).
+- Vor Mainnet-USDC: Rechtsgutachten zur Einordnung GlüStV/MiCA, TikTok-Bedingungen (automatisierte Extraktion), Rechte am Stream-Rebroadcast, KYC-Anbieter, Geo-Block-Liste. Das ist ein Gate, keine Aufgabe.
+
+## 10. Roadmap
+
+**Stand 04.09.2026 (Phase 1 umgesetzt):** Monorepo, `packages/domain` (56 Tests), Programm `battle` auf Devnet
+(`GTaeCsKK4YUYvUngrBuDjReAPhe1Kp9hAS71iYH8v4CB`, 13 Rust- + 18 LiteSVM-Tests mit Solvenz-Invarianten, Smoke +
+Session-Smoke auf Devnet grün), LP-Vault mit 20.000 tUSDC, Engine mit SolanaKeeper (Oracle → Märkte → Ticks →
+Resolve → Claim-Crank, Neon-DB, WebSocket), Web-App mit Privy, Session-Keys, Faucet, Feed/Battle/Portfolio/Vault/
+Leaderboard, Liveline-Charts. Kalibrierung 05.09.2026: σ0 = 2,5 plus Comeback-Sockel 12 % + 10 %·τ/T auf 3.546 Battles,
+Buckets je Restzeit innerhalb ±4 Punkte, Holdout-Log-Loss 0,5027 (§3.1). RPC: zwei Helius-Devnet-Keys
+(`SOLANA_DEVNET_RPC_URL`, `_2`), der Keeper rotiert Sends über beide, Deckel 20 gleichzeitige On-Chain-Märkte
+(`KEEPER_MAX_OPEN`); gemessen 04.09.2026: 24 Märkte in 3 min geöffnet, 131 Ticks gelandet, 10 harte 429-Fehler.
+Für mehr Märkte: bezahlter Helius-Plan.
+
+| Phase | Ergebnis | Prüfung |
+|---|---|---|
+| 1a Fundament (jetzt) | Monorepo, `packages/domain` mit Pricing + Elo + Void-Regeln und Tests, `apps/engine` = umgezogener Recorder + typisierte Records, Postgres-Schema | `pnpm test` grün; Engine läuft 1 h, schreibt Battles/Ticks nach Postgres |
+| 1b Kalibrierung | σ₀ und Comeback-Sockel auf aufgezeichneten Battles fitten; Kalibrierbericht | erledigt 04.09.2026: 2.157 Battles, Buckets innerhalb ±6 Punkte |
+| 1c Programm | Anchor-Programm mit allen Instructions aus §5 inkl. LP-Vault, LiteSVM-Tests mit handgerechneten Erwartungswerten und Solvenz-Invarianten nach jedem Schritt, Devnet-Deploy nach `DEPLOY.md`, Bootstrap-Script (Config, LP-Vault, tUSDC-Mint) | Kompletter Lebenszyklus auf Devnet, vom Keeper getrieben, für 20 echte Battles; Vault-Invarianten halten |
+| 1d Web-MVP | Feed, Battle-Seite, Trade-Ticket, Portfolio, Vault-Seite (Deposit/Withdraw/Claim, APR), Privy-Login + Session-Key, Faucet-Button (tUSDC + SOL), Arcjet, Liveline-Charts | Mindestens 10 Leute handeln einen Abend lang Spieltoken auf Live-Battles ohne manuellen Eingriff |
+| **2 Mechanik-Upgrade (fest eingeplant, §3.6)** | pm-AMM-Kurve hinter `curve_type`, p_model on-chain, signierte Ticks + zweiter Keeper, Volatilitätsgebühren, σ pro Creator. Läuft, sobald Phase 1 zwei bis vier Wochen Daten geliefert hat; parallel zu Phase 3 möglich. | Kein Migrationsschritt nötig; geringerer Hausverlust pro Battle als Phase 1 bei gleichem Volumen |
+| 3 Engagement | Leaderboard, Creator-Seiten mit Elo-Verlauf, Battle-Historie, Streaks, Benachrichtigungen bei engen Battles | Retention-Daten |
+| 4 Geld | Rechtliches Gate bestanden → Mainnet-USDC, KYC, Geo-Gate, Gebührenabhebung. Setzt Phase 2 voraus. | Audit erledigt, erstes echtes Settlement |
+| 5 Expansion | Overtake-/Margin-Micro-Markets, Twitch-Adapter | Oracle-Interface unverändert |
+
+## 11. Offene Punkte, die du noch nicht genannt hast
+
+1. **Haus-Liquidität kommt aus dem LP-Vault (MVP).** Der Pool handelt gegen die Nutzer; gewinnen die Nutzer mehr, als sie eingezahlt haben, zahlt der `liquidity_vault`. Wir sind der erste Einzahler, jeder andere kann LP werden und bekommt Gebühren plus Hausergebnis anteilig. Offen: Startkapital, `max_utilization_open_bps` und damit die maximale Zahl gleichzeitiger Märkte.
+2. **Umsatz.** Trade-Gebühr an den House-Vault ist der einzige Umsatz in diesem Plan. Ob zusätzlich eine Resolution-Gebühr oder ein Spread gewünscht ist, ist eine Business-Entscheidung.
+3. **Void-UX.** ~5 % der Markets werden void (offline, nicht-1v1 spät erkannt). Refund zum Einstandspreis ist automatisch, aber Nutzer müssen es klar sehen.
+4. **Keeper-Sicherheit.** Ein Hot-Key postet Ticks und Ergebnisse. Braucht vor Echtgeld einen hardwaregesicherten oder bei Turnkey gehaltenen Key und einen zweiten Keeper für die Resolution.
+5. **Stream-Rechte.** Creator-Video weiterzusenden ist eine eigene Rechtsfrage, getrennt vom Datenlesen. Der Player ist so gebaut, dass er durch einen Link ersetzt werden kann.
+6. **Creator-Einwilligung und Profile.** Handles und Avatare sind personenbezogene Daten (DSGVO). Creator-Seiten brauchen einen Takedown-Weg.
+7. **Sybil auf dem Leaderboard.** Nicht „keine Bots handeln“, Bot-Trading ist willkommen und bekommt später eine öffentliche API (Bots sind Liquidität). Das Problem ist nur der Spieltoken-Faucet: 1.000 Fake-Accounts farmen Token und dominieren das Leaderboard. Lösung: Faucet nur pro verifiziertem Social-Login, Arcjet-Rate-Limit auf der Faucet-Route.
+8. **Monitoring.** Oracle-Gesundheit (Tracker-Anzahl, Fehlerraten, Ergebnis-Erfassungsquote) braucht einen Alert, nicht nur eine UI. Recorder-Metriken wiederverwenden.
+9. **Battle-Varianten.** Team-Battles und 1-gegen-N sind ~23 % dessen, was wir sehen. Jetzt ausgeschlossen; später ein eigener Market-Typ.
+10. **Zeitzone der Nachfrage.** Battles haben je Region Spitzenzeiten; die Regionsliste des Scanners sollte dem Traffic folgen, nicht fix sein.
+
+## 12. Quellen (Details in den Recherche-Notizen vom 2026-09-03/04)
+Paradigm pm-AMM (2024) und Moallemi et al. (arXiv 2607.17428, 2026); Stern (JASA 1994); Azuro-vAMM- und Cash-out-Doku; Betfair In-Play-Verzögerung; Solana-Fees/Compute-Doku; Anchor-1.0-Notizen; Phantom-Connect-Doku; Kora (Solana Foundation); Helius Commitment Levels; GGL zu Polymarket (2025); Taylor Wessing (2026); Liveline-Repo; Design-Referenzen (Linear, Vercel Geist, Stripe, Polymarket, Kalshi, Hyperliquid, Robinhood, Twitch „Beyond Purple“, Flashscore, Sofascore); KI-Slop-Merkmale (Developers Digest 2026-04, Solo Design 2026-06, 925 Studios 2026-03).

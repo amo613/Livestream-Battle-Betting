@@ -1,0 +1,95 @@
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+  padding: 20px 22px;
+  border-bottom: 1px solid var(--line);
+}
+.rowCenter {
+  align-items: center;
+}
+.rowLabel {
+  flex: 0 0 150px;
+  padding-top: 5px;
+}
+.rowCenter .rowLabel {
+  padding-top: 0;
+}
+.rowBody {
+  flex: 1 1 240px;
+  min-width: 0;
+}
+.primary {
+  font-size: 15px;
+}
+.sub {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text-faint);
+  margin-top: 4px;
+  line-height: 1.7;
+}
+.walletLine {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.address {
+  font-size: 13px;
+  word-break: break-all;
+}
+.links {
+  margin-top: 10px;
+  display: flex;
+  gap: 16px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+.links a,
+.linkBtn {
+  color: var(--accent);
+}
+.links a:hover,
+.linkBtn:hover {
+  color: var(--text);
+}
+.linkBtn {
+  border: 0;
+  background: transparent;
+  padding: 0;
+  cursor: pointer;
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+.faucetRow {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+.sessionLine {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+.breathe {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent);
+  animation: bm-breathe 2s ease-in-out infinite;
+}
+.sessionText {
+  font-variation-settings:
+    'wdth' 84,
+    'wght' 600;
+  font-size: 15px;
+}
+.signOut {
+  padding: 18px 22px;
+}
+.signOutBtn {
+  padding: 0;
+  letter-spacing: 0.06em;
+}

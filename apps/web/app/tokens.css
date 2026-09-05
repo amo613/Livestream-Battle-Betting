@@ -1,0 +1,65 @@
+/* ============================================================================
+   Battle Markets — Design-Tokens (PLAN.md §7, Redesign 05.09.2026). Einmal hier, nirgendwo sonst.
+   Warmes Fast-Schwarz, Papierweiß, Hairlines statt Flächen, keine Radien (Kanten sind abgeschrägt).
+   Zwei gleichwertige Seitenfarben (Koralle A / Cyan B), EIN Aktions-Akzent (Säuregelb: Trade-Button,
+   aktiver Tab, Badges), Scharlach nur für den Live-Punkt, Grün/Koralle nur für P&L.
+   Ein Theme: das Design ist bewusst dunkel.
+   ========================================================================== */
+
+:root {
+  color-scheme: dark;
+
+  /* Grund, dunkel → hell */
+  --bg0: #0a0a09; /* Seite */
+  --bg1: #0c0b0a; /* Leisten, Ticket */
+  --bg2: #100f0e; /* Stream-Frames */
+  --bg3: #151412; /* Hover */
+  --bg4: #1a1816; /* Chips, Avatare */
+  --bg5: #1f1d1a; /* Tags */
+
+  --line-soft: #171512;
+  --line: #221f1c;
+  --line-strong: #2c2825;
+
+  --text: #f2f0ec;
+  --text-2: #8b8781;
+  --text-muted: #6e6a65;
+  --text-faint: #57534e;
+  --text-ghost: #3a3733;
+  --text-ghost-2: #2e2b27;
+
+  /* Seiten — gleiche Leuchtdichte */
+  --side-a: #ff5c3a;
+  --side-a-dim: rgba(255, 92, 58, 0.13);
+  --side-b: #35e6e1;
+  --side-b-dim: rgba(53, 230, 225, 0.13);
+
+  /* Aktions-Akzent */
+  --accent: #d6ff3f;
+  --accent-hover: #e8ff7a;
+  --accent-dim: rgba(214, 255, 63, 0.05);
+  --accent-text: #0a0a09;
+
+  /* Live-Punkt */
+  --live: #ff3b1f;
+
+  /* P&L — sonst nirgends */
+  --pos: #7ce38b;
+  --neg: #ff5c3a;
+
+  /* Countdown: neutral → amber (60 s) → rot (10 s) */
+  --count-neutral: var(--text);
+  --count-warn: #ffb03a;
+  --count-critical: #ff3b1f;
+
+  --font-sans: var(--font-archivo), Archivo, system-ui, -apple-system, sans-serif;
+  --font-mono: var(--font-martian), 'Martian Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  /* Ein Easing für den ganzen Bildschirm (Regel 7) */
+  --ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --tick: 240ms;
+
+  /* Abgeschrägte Ecken (statt Radius) */
+  --chamfer: 12px;
+  --chamfer-l: 18px;
+}

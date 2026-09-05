@@ -1,0 +1,21 @@
+{
+  "name": "@cbm/db",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./*": "./src/*.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@cbm/domain": "*",
+    "@solana/web3.js": "^1.98.4",
+    "drizzle-orm": "^0.44.4",
+    "pg": "^8.23.0"
+  },
+  "devDependencies": {
+    "@types/pg": "^8.23.1"
+  }
+}

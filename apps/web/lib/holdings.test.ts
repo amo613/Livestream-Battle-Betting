@@ -1,0 +1,46 @@
+import { describe, expect, it } from 'vitest';
+import { heldSidesOf, positionRows } from './holdings.ts';
+
+const market = (status: number, winner = 0) => ({ battleId: '42', status, winner });
+const pos = (sharesA: bigint, sharesB: bigint, costBasisA: bigint, costBasisB: bigint) => ({ sharesA, sharesB, costBasisA, costBasisB });
+
+describe('positionRows', () => {
+  it('offener Markt: eine Zeile je gehaltener Seite mit ihrem Einstand, nichts abholbar', () => {
+    expect(positionRows(pos(0n, 37_180_000n, 0n, 24_320_000n), market(0))).toEqual([
+      { battleId: '42', side: 'B', sharesE6: '37180000', costBasisE6: '24320000', claimableE6: null, claimed: false, marketStatus: 'open', winner: null },
+    ]);
+  });
+  it('beide Seiten gehalten: zwei Zeilen, Einstand je Seite (Fall vom 04.09.2026: 50 auf A, 125 auf B)', () => {
+    const rows = positionRows(pos(102_490_000n, 229_800_000n, 49_500_000n, 123_750_000n), market(0));
+    expect(rows.map((r) => [r.side, r.sharesE6, r.costBasisE6])).toEqual([
+      ['A', '102490000', '49500000'],
+      ['B', '229800000', '123750000'],
+    ]);
+  });
+  it('aufgelöst: Gewinnerseite holt 1 tUSDC je Anteil, Verliererseite 0', () => {
+    const rows = positionRows(pos(102_490_000n, 229_800_000n, 49_500_000n, 123_750_000n), market(2, 2));
+    expect(rows[0]).toMatchObject({ side: 'A', claimableE6: '0', marketStatus: 'resolved', winner: 'B' });
+    expect(rows[1]).toMatchObject({ side: 'B', claimableE6: '229800000' });
+  });
+  it('void: Refund je Seite = ihr Einstand, auch ohne Anteile (A komplett verkauft, B gehalten)', () => {
+    const rows = positionRows(pos(0n, 200n, 0n, 99_000_000n), market(3));
+    expect(rows).toEqual([expect.objectContaining({ side: 'B', claimableE6: '99000000', marketStatus: 'void' })]);
+    expect(positionRows(pos(0n, 0n, 25_000_000n, 0n), market(3))).toEqual([expect.objectContaining({ side: 'A', claimableE6: '25000000' })]);
+  });
+  it('nichts gehalten, kein Void: keine Zeile', () => {
+    expect(positionRows(pos(0n, 0n, 0n, 0n), market(0))).toEqual([]);
+    expect(positionRows(pos(0n, 0n, 0n, 0n), market(2, 1))).toEqual([]);
+  });
+});
+
+describe('heldSidesOf', () => {
+  it('liefert jede verkaufbare Seite eines offenen Markts, sonst nichts', () => {
+    const rows = positionRows(pos(1_000_000n, 2_600_000n, 500_000n, 1_670_000n), market(1));
+    expect(heldSidesOf(rows)).toEqual([
+      { side: 'A', sharesE6: 1_000_000n, costE6: 500_000n },
+      { side: 'B', sharesE6: 2_600_000n, costE6: 1_670_000n },
+    ]);
+    expect(heldSidesOf(positionRows(pos(1n, 0n, 1n, 0n), market(2, 1)))).toEqual([]);
+    expect(heldSidesOf([])).toEqual([]);
+  });
+});

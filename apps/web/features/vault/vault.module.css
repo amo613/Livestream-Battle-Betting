@@ -1,0 +1,148 @@
+.head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 24px;
+  flex-wrap: wrap;
+  margin-bottom: 6px;
+}
+.lede {
+  margin: 0 0 8px;
+  max-width: 300px;
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--text-2);
+}
+.box {
+  display: flex;
+  flex-direction: column;
+}
+.tabs {
+  display: flex;
+  align-items: stretch;
+  border-bottom: 1px solid var(--line);
+}
+.tab {
+  border: 0;
+  background: transparent;
+  padding: 16px 24px;
+  cursor: pointer;
+  color: var(--text-faint);
+  font-variation-settings:
+    'wdth' 78,
+    'wght' 800;
+  font-size: 15px;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  border-bottom: 2px solid transparent;
+  margin-bottom: -1px;
+}
+.tabOn {
+  color: var(--text);
+  border-bottom-color: var(--accent);
+}
+.claim {
+  margin-left: auto;
+  border: 0;
+  border-left: 1px solid var(--line);
+  background: transparent;
+  color: var(--accent);
+  padding: 0 20px;
+  cursor: pointer;
+  font-variation-settings:
+    'wdth' 78,
+    'wght' 700;
+  font-size: 13px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+.claim:hover:not(:disabled) {
+  background: var(--accent);
+  color: var(--accent-text);
+}
+.claim:disabled {
+  color: var(--text-faint);
+  cursor: default;
+}
+.inputs {
+  padding: 24px;
+  display: flex;
+  gap: 20px;
+  flex-wrap: wrap;
+  align-items: flex-end;
+}
+.field {
+  flex: 1 1 260px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+.fieldSmall {
+  flex: 0 1 150px;
+}
+.big {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  border-bottom: 2px solid var(--line-strong);
+  padding-bottom: 6px;
+}
+.bigAccent {
+  border-bottom-color: var(--side-a);
+}
+.bigInput {
+  width: 100%;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  padding: 0;
+  font-size: 54px;
+  line-height: 1;
+  font-variation-settings:
+    'wdth' 64,
+    'wght' 900;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.02em;
+  color: var(--text);
+  outline: none;
+}
+.bigInputSmall {
+  width: 3ch;
+}
+.unit {
+  font-size: 13px;
+  color: var(--text-faint);
+}
+.foot {
+  padding: 0 24px 24px;
+  display: flex;
+  gap: 28px;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+}
+.previews {
+  display: flex;
+  gap: 28px;
+  flex-wrap: wrap;
+}
+.previewValue {
+  font-size: 17px;
+  font-weight: 600;
+}
+.status {
+  min-height: 18px;
+  padding: 0 24px 16px;
+  font-size: 12px;
+}
+.rules {
+  margin: 0;
+  max-width: 620px;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  line-height: 1.8;
+  color: var(--text-faint);
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+}

@@ -1,0 +1,162 @@
+// Adapter TikTok (Quelle "selfmade-poll"): unsignierte GETs gegen webcast.tiktok.com und www.tiktok.com.
+// Einzige Datei, die TikTok-URLs kennt.
+import * as metrics from "../oracle/metrics.ts";
+
+export const UA =
+  "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/152.0.0.0 Safari/537.36";
+
+// int64-IDs (battle_id, user_id, room_id) übersteigen 2^53 und würden bei JSON.parse Präzision verlieren.
+// Zahlen mit >= 16 Ziffern außerhalb von Strings werden vor dem Parsen in Strings verwandelt.
+export function quoteBigInts(text: string): string {
+  let out = "";
+  let i = 0;
+  const n = text.length;
+  let inStr = false;
+  while (i < n) {
+    const c = text[i];
+    if (inStr) {
+      out += c;
+      if (c === "\\") {
+        out += text[i + 1] ?? "";
+        i += 2;
+        continue;
+      }
+      if (c === '"') inStr = false;
+      i++;
+      continue;
+    }
+    if (c === '"') {
+      inStr = true;
+      out += c;
+      i++;
+      continue;
+    }
+    if (c! >= "0" && c! <= "9") {
+      let j = i;
+      while (j < n && text[j]! >= "0" && text[j]! <= "9") j++;
+      const run = text.slice(i, j);
+      const next = text[j];
+      const isInt = next !== "." && next !== "e" && next !== "E";
+      out += run.length >= 16 && isInt ? `"${run}"` : run;
+      i = j;
+      continue;
+    }
+    out += c;
+    i++;
+  }
+  return out;
+}
+
+export interface FetchResult<T> {
+  ok: boolean;
+  status: number | string;
+  data: T | null;
+  ms: number;
+  error?: string;
+}
+
+// Unsignierter GET gegen TikTok. Kein Cookie, kein msToken, kein X-Bogus/X-Gnarly.
+export async function getJson<T = unknown>(endpoint: string, url: string, timeoutMs = 10000): Promise<FetchResult<T>> {
+  const t0 = performance.now();
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  try {
+    const res = await fetch(url, {
+      headers: { "User-Agent": UA, Referer: "https://www.tiktok.com/", Accept: "application/json, text/plain, */*" },
+      signal: ctrl.signal,
+    });
+    const text = await res.text();
+    const ms = Math.round(performance.now() - t0);
+    if (!res.ok) {
+      metrics.record(endpoint, false, ms, res.status, `http_${res.status}`);
+      return { ok: false, status: res.status, data: null, ms, error: `http_${res.status}` };
+    }
+    if (!text) {
+      metrics.record(endpoint, false, ms, res.status, "empty_body");
+      return { ok: false, status: res.status, data: null, ms, error: "empty_body" };
+    }
+    let json: any;
+    try {
+      json = JSON.parse(quoteBigInts(text));
+    } catch {
+      metrics.record(endpoint, false, ms, res.status, "bad_json");
+      return { ok: false, status: res.status, data: null, ms, error: "bad_json" };
+    }
+    if (json && typeof json.status_code === "number" && json.status_code !== 0) {
+      metrics.record(endpoint, false, ms, `api_${json.status_code}`, `api_${json.status_code}`);
+      return { ok: false, status: `api_${json.status_code}`, data: json, ms, error: `api_${json.status_code}` };
+    }
+    metrics.record(endpoint, true, ms, res.status);
+    return { ok: true, status: res.status, data: json as T, ms };
+  } catch (e: any) {
+    const ms = Math.round(performance.now() - t0);
+    const kind = e?.name === "AbortError" ? "timeout" : e?.cause?.code || e?.code || e?.name || "net";
+    metrics.record(endpoint, false, ms, kind, kind);
+    return { ok: false, status: kind, data: null, ms, error: kind };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+const WEBCAST = "https://webcast.tiktok.com/webcast";
+const BASE = "aid=1988&app_name=tiktok_web&device_platform=web_pc&webcast_language=en";
+
+export interface FeedRoom {
+  id_str: string;
+  user_count: number;
+  status: number;
+  title?: string;
+  owner: { display_id: string; id_str: string; nickname: string };
+  link_mic?: { linked_user_list?: any[]; battle_settings?: any };
+  feed_room_labels?: { text?: { default_pattern?: string }; icon?: { uri?: string } }[];
+  stream_url?: any;
+}
+
+export async function feed(region: string, maxTime = 0, channelId = 86, reqFrom = "pc_web_suggested_host") {
+  const url = `${WEBCAST}/feed/?${BASE}&channel_id=${channelId}&req_from=${reqFrom}&region=${region}&max_time=${maxTime}`;
+  const r = await getJson<any>("feed", url);
+  const rooms: FeedRoom[] = r.ok
+    ? (r.data.data || []).filter((it: any) => it.type === 1 && it.data && typeof it.data === "object").map((it: any) => it.data)
+    : [];
+  return { ...r, rooms, nextMaxTime: r.ok ? (r.data.extra?.max_time as number | undefined) : undefined };
+}
+
+export async function roomInfo(roomId: string): Promise<FetchResult<any>> {
+  const r = await getJson<any>("room_info", `${WEBCAST}/room/info/?${BASE}&room_id=${roomId}`);
+  return r.ok ? { ...r, data: r.data.data } : r;
+}
+
+export async function battleInfo(roomId: string): Promise<FetchResult<any>> {
+  const r = await getJson<any>("battle_info", `${WEBCAST}/battle/info/?${BASE}&room_id=${roomId}`);
+  return r.ok ? { ...r, data: r.data.data } : r;
+}
+
+// Handle -> aktuelle room_id (unsigniert, www.tiktok.com)
+export async function userRoom(uniqueId: string): Promise<FetchResult<{ roomId: string | null; status: number | null }>> {
+  const r = await getJson<any>(
+    "user_room",
+    `https://www.tiktok.com/api-live/user/room/?aid=1988&uniqueId=${encodeURIComponent(uniqueId)}&sourceType=54`,
+  );
+  if (!r.ok) return r as any;
+  const u = r.data?.data?.user;
+  return { ...r, data: { roomId: u?.roomId ? String(u.roomId) : null, status: u?.status ?? null } };
+}
+
+export function isCoHostCandidate(room: FeedRoom): boolean {
+  const linked = room.link_mic?.linked_user_list || [];
+  const labels = room.feed_room_labels || [];
+  const coHost = labels.some(
+    (l) => /co-?host/i.test(l.text?.default_pattern || "") || /cohost/i.test(l.icon?.uri || ""),
+  );
+  return coHost || linked.length === 1;
+}
+
+export function flvUrl(streamUrl: any): string | null {
+  const m = streamUrl?.flv_pull_url;
+  if (m && typeof m === "object") {
+    const keys = Object.keys(m);
+    const pref = ["HD1", "SD1", "SD2", "FULL_HD1"].find((k) => m[k]) || keys[0];
+    return pref ? m[pref] : null;
+  }
+  return streamUrl?.rtmp_pull_url || null;
+}

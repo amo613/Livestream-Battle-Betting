@@ -1,0 +1,34 @@
+{
+  "name": "creator-battle-markets",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "scripts": {
+    "lint": "eslint .",
+    "typecheck": "npm run typecheck --workspaces --if-present && tsc -p tests/tsconfig.json",
+    "test": "vitest run",
+    "test:program": "vitest run --config tests/vitest.config.ts",
+    "build": "npm run build --workspaces --if-present",
+    "check": "npm run lint && npm run typecheck && npm run test && npm run test:program && npm run build",
+    "battle:sync-idl": "cp target/idl/battle.json packages/domain/src/program/idl.json && cp target/types/battle.ts packages/domain/src/program/types.ts",
+    "db:generate": "drizzle-kit generate",
+    "db:migrate": "drizzle-kit migrate",
+    "engine": "npm run start -w @cbm/engine",
+    "web": "npm run dev -w @cbm/web"
+  },
+  "devDependencies": {
+    "@solana/spl-token": "^0.4.15",
+    "@solana/web3.js": "^1.98.4",
+    "@types/node": "^24.3.0",
+    "drizzle-kit": "^0.31.4",
+    "eslint": "^9.34.0",
+    "litesvm": "^1.4.1",
+    "tsx": "^4.20.0",
+    "typescript": "^5.9.2",
+    "typescript-eslint": "^8.40.0",
+    "vitest": "^3.2.4"
+  }
+}

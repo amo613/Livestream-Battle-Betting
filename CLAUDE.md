@@ -1,0 +1,135 @@
+# Creator Battle Markets
+
+Live-Prediction-Markets auf TikTok LIVE PK-Battles. Zwei Creator battlen ~5 Minuten; Nutzer handeln
+Anteile darauf, wer gewinnt, während sich der Score bewegt. Polymarket-Stil: Positionen können vor
+der Auflösung verkauft werden. Chain: Solana (Anchor). Oracle: eigenes unsigniertes Polling der
+TikTok-Webcast-Endpunkte (siehe `PLAN.md` §2).
+
+Lies `PLAN.md`, bevor du irgendetwas Architektonisches anfasst. Diese Datei beschreibt, WIE wir arbeiten.
+
+## Arbeitsregeln (verpflichtend, bei jeder Aufgabe)
+
+Zu Beginn jeder Coding-Aufgabe beide Skills laden und wörtlich befolgen:
+`karpathy-guidelines` und `ponytail` (Stufe: full). Sie sind nicht optional und keine Vorschläge.
+Die Regeln unten sind die Kurzfassung, damit sie auch gelten, wenn die Skills nicht geladen sind.
+
+### YAGNI
+- Nur bauen, was die aktuelle Aufgabe braucht. Keine spekulativen Features, Optionen, Flags oder
+  Gerüste „für später“. Wenn ein Bedarf spekulativ ist: weglassen und in einer Zeile sagen.
+- Keine Abstraktion für eine einzige Verwendung. Kein Interface mit einer Implementierung, keine
+  Factory für ein Produkt, keine Config für einen Wert, der sich nie ändert.
+- Löschen schlägt Hinzufügen. Langweilig schlägt clever.
+
+### Karpathy
+- Erst denken, dann coden: Annahmen benennen, Trade-offs offenlegen, bei echter Unklarheit fragen.
+  Wenn es einen einfacheren Weg gibt: sagen und widersprechen.
+- Einfachheit zuerst: der minimale Code, der das Problem löst. 200 Zeilen, die 50 sein könnten,
+  werden neu geschrieben.
+- Chirurgische Änderungen: nur anfassen, was die Aufgabe verlangt, bestehenden Stil übernehmen,
+  Nachbarcode nicht „verbessern“. Nur die Waisen aufräumen, die die eigene Änderung erzeugt hat.
+- Zielgetrieben: jede Aufgabe in eine prüfbare Bedingung verwandeln („den fehlschlagenden Test
+  schreiben, dann grün machen“; „Typecheck + laufen lassen + beobachten“). Bei mehrstufiger Arbeit
+  einen kurzen Plan mit Prüfschritt pro Punkt nennen.
+
+### Ponytail-Leiter (bei der ersten Sprosse anhalten, die trägt)
+1. Muss das überhaupt existieren? 2. Gibt es das schon in dieser Codebase? 3. Stdlib? 4. Native
+Plattformfunktion? 5. Bereits installierte Dependency? 6. Geht es in einer Zeile? 7. Erst dann:
+der minimale Code, der funktioniert.
+- Den gesamten Ablauf, den die Änderung berührt, lesen, bevor eine Sprosse gewählt wird. Nie faul
+  beim Verstehen.
+- Bugfix = Ursache, an der gemeinsamen Stelle, durch die alle Aufrufer laufen.
+- Bewusste Abkürzungen markieren mit `// ponytail: <Grenze>, <Upgrade-Pfad>`.
+- Nicht-triviale Logik hinterlässt genau einen ausführbaren Check (kleiner Test oder assert-basierter
+  Selbsttest).
+- Output: Code zuerst, danach höchstens drei kurze Zeilen: was ausgelassen wurde, wann es dazukommt.
+
+### Clean Code und saubere Architektur haben oberste Priorität
+- Wir denken voraus, um technische Schulden zu vermeiden, aber „voraus“ heißt klare Grenzen und
+  gute Namen, nicht zusätzliche Schichten. Eine saubere Architektur versteht ein neuer Engineer in
+  einer Stunde.
+- Grenzen sind explizit: Oracle (liest TikTok) → Market Engine (entscheidet) → Chain (settelt) →
+  Web (zeigt). Daten überschreiten Grenzen als typisierte, versionierte Records, nie als rohes
+  Provider-JSON.
+- Eine Quelle der Wahrheit pro Fakt. Abgeleitete Werte werden berechnet, nicht doppelt gespeichert.
+  Konkret: Bestand und Abholbares kommen NUR von der Chain (`apps/web/lib/positions.ts`), Historie
+  und realisierter Gewinn NUR aus Programm-Events (`@cbm/db/ingest`, geschrieben von dem, der die
+  Transaktion sendet: Web-App und Keeper). Der Browser rechnet keinen Bestand aus eigenen Trades.
+- Jede externe Abhängigkeit (TikTok-Endpunkte, Solana RPC) sitzt hinter einem Modul mit einem
+  typisierten Interface, damit sie getauscht oder gemockt werden kann, ohne Aufrufer anzufassen.
+- Geld- und Settlement-Pfade bekommen zuerst Tests. UI-Politur bekommt sie zuletzt.
+- Namen beschreiben die Domäne (battle, creator, market, position, resolution), nicht den Mechanismus.
+
+## Konventionen
+- TypeScript strict überall. ESM. Node 24. npm Workspaces wie in Solana-Stock-Comparison (Layout siehe `PLAN.md`).
+  Bei Privy, Auth, Tx-Helfern, Vault, Railway und Tests zuerst dort nachsehen und übernehmen, statt neu zu bauen.
+- Jeder Datensatz aus einer Datenquelle trägt `source: "selfmade-poll" | "euler-ws" | "browser-ws"`.
+- int64-IDs von TikTok (battle_id, user_id, room_id) sind durchgehend Strings. Nie `Number()` darauf.
+- Zeitstempel sind Epoch-Millisekunden (`number`) im Code, ISO-Strings nur an den Rändern.
+- Fehler an Vertrauensgrenzen (Oracle-Input, On-Chain-Ergebnisse, Nutzereingaben) werden validiert.
+  Intern unmögliche Zustände werden nicht mit Code verteidigt.
+- Keine Gedankenstriche in ausgelieferter Prosa. Deutsche Doku und Code-Kommentare, englischer Code
+  und englische UI-Texte (Entscheidung 05.09.2026, Zahlenformat en-US).
+- `data/`, `.env.local` und alles mit Keys werden nicht committet. Keys liegen in `.env.local`
+  (`TIKTOOL_API_KEY`, `NEXT_PUBLIC_PRIVY_APP_ID`, `NEXT_PUBLIC_PRIVY_CLIENT_ID`,
+  `PRIVY_APP_SECRET`, `ARCJET_KEY`, `ARCJET_ENV`, `SOLANA_DEVNET_RPC_URL`, `SOLANA_DEVNET_RPC_URL_2`,
+  `SOLANA_DEVNET_RPC_URL_3`, `SOLANA_PAYER_SECRET_KEY`, `SOLANA_PAYER_PUBKEY`, `TEST_USDC_MINT`, `DATABASE_URL`).
+- RPC-Keys sind getrennt: Key 1 und 2 gehören dem Keeper (Ticks, open, resolve), Key 3 exklusiv der
+  Web-App für Nutzer-Transaktionen (`solanaDevnetTxRpcUrl()`). Nie mischen, jeder Key hat sein Limit.
+- Web-App lokal auf Port 3200, Engine (WebSocket + History-Route, keine UI) auf 3210. Privy Allowed Origins: `http://localhost:3200`
+  und die Railway-Domain.
+
+## Aktueller Stand des Repos (05.09.2026, Phase 1 umgesetzt, Review-Fixes eingespielt)
+- Layout wie `PLAN.md` §4: `apps/engine` (Oracle → Market-Service → SolanaKeeper → WebSocket :3210, keine eigene UI), `apps/web` (Next.js :3200), `packages/domain`, `packages/db`, `programs/battle`, `tests/battle`.
+- Programm auf Devnet `GTaeCsKK4YUYvUngrBuDjReAPhe1Kp9hAS71iYH8v4CB`, tUSDC-Mint in `TEST_USDC_MINT`,
+  LP-Vault befüllt. `data/` legt die Engine beim Start selbst an (Events und kompakte Score-Verläufe in
+  `data/scores/`); die Aufzeichnungen bis 05.09.2026 sind nach dem Modell-Fit gelöscht worden.
+- Der Keeper rotiert Sends über beide Helius-Keys (`SOLANA_DEVNET_RPC_URL`, `_2`), deckelt gleichzeitig
+  offene On-Chain-Märkte (`KEEPER_MAX_OPEN`, Default 20), wiederholt resolve/void bis zu 3× (Fallback:
+  void, das Ergebnis kommt als `{kind: resolved | voided}` zurück) und voidet beim Start sowie alle 2 min
+  verwaiste Märkte (on-chain offen, hier unbekannt UND laut Chain-Zeit seit 2 min vorbei). Nie zwei Keeper
+  parallel laufen lassen.
+- Programm-Stand Slot 493472620: Vault führt `open_exposure_usd` (NAV = owned − open_exposure), Position
+  trägt `rent_payer` (Rent geht beim Claim-Crank an den Session-Key zurück), Sell prüft den Hausdeckel,
+  Resolve prüft Winner gegen Scores, Handel schließt per Uhr bei τ < 8 s.
+- Read-Model: `trades` schreibt, wer sendet (Web-Route, Keeper-Crank), Positionen kommen von der Chain,
+  `ticks`/`events` werden nach 30 Tagen gelöscht. Faucet-Grants werden unter Nutzer-Sperre reserviert.
+  Realisierter Gewinn (Portfolio, Navi, Leaderboard) folgt EINER Regel in `domain/rules/realized.ts`: ein Markt
+  zählt erst, wenn er abgeschlossen ist und keine Auszahlung mehr aussteht.
+- Keeper-Nachlauf alle 2 min: verwaiste offene Märkte voiden, danach abgeschlossene Märkte mit noch offenen
+  Positionen erneut cranken (der Crank direkt nach der Auflösung läuft nur einmal). Settlement-Sends laufen auf
+  Key 1, Ticks und Halts auf Key 2, damit die Auflösung nie hinter Ticks wartet.
+- WS: pro Tick nur der letzte Verlaufspunkt (`history`/`priceHistory` mit einem Element), der Client hängt an;
+  volle Verläufe im Snapshot und über `/api/battles/:id/history`.
+
+## Tests sind Pflicht, nicht Kür
+- Jede Formel und jede Regel in `packages/domain` hat einen Test mit handgerechneten Erwartungswerten
+  (Pricing, L(τ), Gebühren, Elo, Void-Regeln, Vault-NAV und Gebühren-Akkumulator).
+- Das Programm hat eine LiteSVM-Suite, die den kompletten Lebenszyklus fährt (Bootstrap → LP →
+  Markt → Ticks → Trades → Auflösung → Claims → LP-Withdraw) und nach jedem Schritt die
+  Solvenz-Invarianten prüft. Erwartete Zahlen werden von Hand gerechnet und im Test kommentiert.
+- Oracle-Parser und Tracker-Zustandsmaschine werden gegen aufgezeichnete JSONL-Snapshots aus
+  `data_run0/` und `data/` getestet (echte Battles, inkl. Ende, Result-Fenster, nächstes Battle).
+- Nichts gilt als fertig, bevor `npm run check` (Lint, Typecheck, Tests, Programm-Tests, Build)
+  grün ist und die Ausgabe gezeigt wurde. „Sollte funktionieren“ ist kein Ergebnis.
+- Deploy nur nach `DEPLOY.md`, Schritt für Schritt, mit den dort notierten Gotchas.
+
+## Befehle
+- `npm run engine`, `npm run web`, `npm run check` (lint, typecheck, alle Tests, Programm-Tests, Build).
+- `npm run test:program` braucht `anchor build` vorher; `npm run battle:sync-idl` nach jedem Build.
+- `npx tsx scripts/devnet-smoke.ts` und `scripts/devnet-session-smoke.ts` prüfen das deployte Programm.
+- `npx tsc --noEmit` ist die Mindestprüfung, bevor irgendetwas als „funktioniert“ gilt.
+
+## Entschieden (ohne neue Belege nicht neu verhandeln)
+- Einzige Oracle-Quelle ist eigenes unsigniertes Polling alle 2 s (gemessen am 2026-09-03: 285 Battles, 95 % mit
+  explizitem Ergebnis). Euler-Stream und Headless-Browser-Capture wurden am 05.09.2026 entfernt: sie flossen in
+  keine Entscheidung ein und kosteten Verbindungen, vier Chrome-Prozesse und 27 MB Mitschnitt je 6 min. Der
+  Euler-Adapter liegt auskommentiert als Notfallreserve in `apps/engine/src/adapters/euler.ts`. Die Engine
+  schreibt nichts mehr auf die Platte; Betriebslog geht auf stdout, Dauerhaftes steht in der DB.
+- MVP-Markets: nur Winner (Final Score ist derselbe Market). Nur 1v1 mit `battle_type === 1`.
+- Fair-Value-Modell (Fit 05.09.2026 auf 3.546 Battles, Holdout-geprüft): σ₀ = 2,5 auf der Ø-Rate seit
+  Start plus Comeback-Sockel f(τ) = 12 % + 10 %·τ/T (22 % zu Beginn, 12 % am Ende). Neu fitten mit
+  `npx tsx apps/engine/scripts/calibrate.ts` (braucht Aufzeichnungen in `data/scores/`), Parameter nur mit
+  besserem Holdout-Log-Loss ändern.
+- Void-Regeln: Abbruch (cut short), Room offline vor Ende, Unentschieden, nicht-1v1, Datenlücke > 30 s.
+- Streams werden vorerst über die FLV-Pull-URL aus `room/info` gezeigt; kann später ein
+  „Auf TikTok ansehen“-Link werden.

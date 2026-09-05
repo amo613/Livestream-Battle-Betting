@@ -1,0 +1,199 @@
+/* Shell: Ticker (34 px) + Nav-Kacheln (62 px) oben, auf Mobile eine Bottom-Bar. */
+.ticker {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  display: flex;
+  align-items: stretch;
+  height: 34px;
+  background: var(--bg1);
+  border-bottom: 1px solid var(--line);
+}
+.tickerTrack {
+  flex: 1;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+}
+.tickerRun {
+  display: flex;
+  white-space: nowrap;
+  animation: bm-marquee 42s linear infinite;
+}
+.tickerRun > span {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: 0.1em;
+  color: var(--text-muted);
+  padding-right: 28px;
+  text-transform: uppercase;
+}
+.tickerWallet {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 14px;
+  border: 0;
+  border-left: 1px solid var(--line);
+  background: transparent;
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: 0.06em;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.tickerWallet:hover {
+  background: var(--bg3);
+}
+.walletDot {
+  width: 6px;
+  height: 6px;
+  background: var(--accent);
+}
+
+.nav {
+  position: sticky;
+  top: 34px;
+  z-index: 19;
+  display: flex;
+  align-items: stretch;
+  background: var(--bg1);
+  border-bottom: 1px solid var(--line);
+}
+.mark {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 0 0 auto;
+  padding: 0 24px 0 28px;
+  border-right: 1px solid var(--line);
+}
+.markText {
+  font-variation-settings:
+    'wdth' 66,
+    'wght' 800;
+  font-size: 14px;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+.tile {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  height: 62px;
+  padding: 0 22px;
+  border: 0;
+  border-right: 1px solid var(--line);
+  background: transparent;
+  color: var(--text-2);
+  cursor: pointer;
+  white-space: nowrap;
+  transition:
+    color 120ms var(--ease),
+    background 120ms var(--ease);
+}
+.tile:hover {
+  color: var(--text);
+}
+.tileActive {
+  background: var(--accent);
+  color: var(--accent-text);
+}
+.tileActive:hover {
+  color: var(--accent-text);
+}
+.tileLabel {
+  font-variation-settings:
+    'wdth' 74,
+    'wght' 800;
+  font-size: 14px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+.tileMeta {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  opacity: 0.6;
+  font-variant-numeric: tabular-nums;
+}
+@media (max-width: 1100px) {
+  .mark {
+    padding: 0 14px;
+  }
+  .tile {
+    padding: 0 14px;
+  }
+  .tileMeta {
+    display: none;
+  }
+}
+
+/* Mobile: Marke oben, Kacheln als Bottom-Bar */
+.bottom {
+  display: none;
+}
+@media (max-width: 760px) {
+  .nav {
+    top: 34px;
+    height: 48px;
+  }
+  .nav .tile {
+    display: none;
+  }
+  .mark {
+    border-right: 0;
+    padding: 0 18px;
+  }
+  .bottom {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 30;
+    display: flex;
+    background: var(--bg1);
+    border-top: 1px solid var(--line);
+  }
+  .tab {
+    flex: 1;
+    border: 0;
+    border-top: 2px solid transparent;
+    background: transparent;
+    padding: 12px 2px 14px;
+    color: var(--text-faint);
+    font-variation-settings:
+      'wdth' 72,
+      'wght' 800;
+    font-size: 11px;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    text-align: center;
+    cursor: pointer;
+  }
+  .tabActive {
+    border-top-color: var(--accent);
+    color: var(--accent);
+  }
+}
+
+.footer {
+  width: 100%;
+  padding: 16px 28px 24px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 24px;
+  justify-content: space-between;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--text-faint);
+  border-top: 1px solid var(--line);
+}
+@media (max-width: 760px) {
+  .footer {
+    padding-bottom: 80px;
+  }
+}

@@ -1,0 +1,36 @@
+.table {
+  min-width: 640px;
+}
+.link:hover {
+  color: var(--accent);
+}
+.line {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--line-soft);
+  flex-wrap: wrap;
+}
+.rule {
+  flex: 1;
+  height: 1px;
+  background: var(--line-soft);
+}
+.lineValue {
+  font-size: 16px;
+  font-weight: 600;
+}
+.sideChip {
+  font-family: var(--font-mono);
+  font-size: 9px;
+  letter-spacing: 0.1em;
+  padding: 2px 6px;
+  border: 1px solid currentColor;
+}
+.sideChipA {
+  color: var(--side-a);
+}
+.sideChipB {
+  color: var(--side-b);
+}

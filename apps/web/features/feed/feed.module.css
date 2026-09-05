@@ -1,0 +1,254 @@
+.feed {
+  margin: -24px -18px 0;
+}
+@media (min-width: 900px) {
+  .feed {
+    margin: -40px -28px 0;
+  }
+}
+
+.hero {
+  padding: 44px 34px 24px;
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 32px;
+  flex-wrap: wrap;
+}
+.q {
+  color: var(--live);
+}
+.tiles {
+  display: flex;
+  align-items: stretch;
+  margin-bottom: 6px;
+}
+.tiles > div {
+  padding: 10px 18px;
+  border: 1px solid var(--line);
+  border-right: 0;
+}
+.tiles > div:last-child {
+  border-right: 1px solid var(--line);
+}
+.tiles .label {
+  margin-bottom: 6px;
+  color: var(--text-muted);
+}
+.tiles .value {
+  font-size: 22px;
+}
+.tileAccent {
+  color: var(--accent);
+}
+
+.scroll {
+  overflow-x: auto;
+}
+.table {
+  min-width: 1040px;
+}
+.cols,
+.row {
+  display: grid;
+  grid-template-columns: 58px minmax(118px, 1fr) 86px minmax(110px, 220px) 86px minmax(118px, 1fr) 122px 68px 58px 66px;
+  align-items: center;
+  gap: 12px;
+  padding: 0 28px;
+}
+.cols {
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--line);
+  font-family: var(--font-mono);
+  font-size: 9px;
+  letter-spacing: 0.14em;
+  color: var(--text-faint);
+  text-transform: uppercase;
+}
+.row {
+  height: 58px;
+  border-bottom: 1px solid var(--line-soft);
+  cursor: pointer;
+}
+.row:hover {
+  background: var(--bg3);
+}
+.r {
+  text-align: right;
+}
+.c {
+  text-align: center;
+}
+.status {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-family: var(--font-mono);
+  font-size: 9px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--text-2);
+}
+.creator {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.a {
+  justify-content: flex-end;
+}
+.handle {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-variation-settings:
+    'wdth' 88,
+    'wght' 600;
+  font-size: 15px;
+}
+.score {
+  text-align: right;
+  font-size: 15px;
+  font-weight: 600;
+}
+.scoreB {
+  text-align: left;
+}
+.split {
+  height: 12px;
+  transform: skewX(-18deg);
+  background: var(--side-b);
+  overflow: hidden;
+  display: block;
+}
+.splitA {
+  display: block;
+  height: 100%;
+  background: var(--side-a);
+  transition: width var(--tick) var(--ease);
+}
+.prices {
+  display: flex;
+  justify-content: center;
+  gap: 4px;
+}
+.clock {
+  text-align: right;
+  font-size: 13px;
+  transition: color 300ms var(--ease);
+}
+.clockOff {
+  color: var(--text-faint);
+}
+.clockWarn {
+  color: var(--count-warn);
+}
+.clockCritical {
+  color: var(--count-critical);
+}
+.viewers {
+  text-align: right;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+.spark {
+  height: 24px;
+}
+.foot {
+  padding: 26px 34px 40px;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: 0.1em;
+  color: var(--text-faint);
+  text-transform: uppercase;
+}
+
+/* Mobile: eine Karte je Battle (Mockup „Mobile“) */
+@media (max-width: 760px) {
+  .hero {
+    padding: 22px 18px 12px;
+  }
+  .tiles {
+    width: 100%;
+  }
+  .tiles > div {
+    flex: 1;
+    padding: 8px 12px;
+  }
+  .tiles .value {
+    font-size: 18px;
+  }
+  .table {
+    min-width: 0;
+  }
+  .cols {
+    display: none;
+  }
+  .row {
+    grid-template-columns: 1fr auto 1fr;
+    grid-template-areas:
+      'a clock b'
+      'sa split sb'
+      'prices prices viewers';
+    gap: 9px 10px;
+    height: auto;
+    padding: 14px 18px;
+    border-top: 1px solid var(--line-soft);
+    border-bottom: 0;
+  }
+  .status,
+  .spark {
+    display: none;
+  }
+  .a {
+    grid-area: a;
+    justify-content: flex-start;
+    flex-direction: row-reverse;
+  }
+  .b {
+    grid-area: b;
+    justify-content: flex-end;
+    flex-direction: row-reverse;
+  }
+  .handle {
+    font-size: 14px;
+    font-variation-settings:
+      'wdth' 82,
+      'wght' 600;
+  }
+  .clock {
+    grid-area: clock;
+    font-size: 11px;
+    text-align: center;
+  }
+  .score {
+    grid-area: sa;
+    text-align: left;
+    font-size: 13px;
+  }
+  .scoreB {
+    grid-area: sb;
+    text-align: right;
+  }
+  .split {
+    grid-area: split;
+    height: 10px;
+    align-self: center;
+  }
+  .prices {
+    grid-area: prices;
+    justify-content: flex-start;
+    gap: 6px;
+  }
+  .viewers {
+    grid-area: viewers;
+    font-size: 10px;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    color: var(--text-faint);
+  }
+  .foot {
+    padding: 22px 18px 40px;
+  }
+}

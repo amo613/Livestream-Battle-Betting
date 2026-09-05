@@ -1,0 +1,24 @@
+[package]
+name = "battle"
+version = "0.1.0"
+description = "Creator Battle Markets — modell-verankerter CPMM auf TikTok-LIVE-Battles, LP-Vault als Gegenpartei"
+edition = "2021"
+
+[lib]
+crate-type = ["cdylib", "lib"]
+name = "battle"
+
+[features]
+no-entrypoint = []
+no-idl = []
+no-log-ix-name = []
+cpi = ["no-entrypoint"]
+idl-build = ["anchor-lang/idl-build", "anchor-spl/idl-build"]
+default = []
+
+[dependencies]
+anchor-lang = { version = "1.1.2", features = ["init-if-needed"] }
+anchor-spl = { version = "1.1.2", features = ["token", "associated_token"] }
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(feature, values("anchor-debug", "custom-heap", "custom-panic"))', 'cfg(target_os, values("solana"))'] }

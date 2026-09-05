@@ -1,0 +1,169 @@
+# DEPLOY.md — Anchor-Programm `battle` bauen, testen, auf Devnet deployen
+
+> Runbook nach dem Muster von Solana-Stock-Comparison/DEPLOY.md (dort am 03.09.2026 mehrfach
+> verifiziert: Erst-Deploy und Upgrades in je 13–15 s über den TPU-Standardpfad). In dieser
+> Reihenfolge abarbeiten. Immer die neueste Toolchain.
+> Zuletzt verifiziert: 04.09.2026 — Erst-Deploy Slot 493019518, 603 384 B, 14 s über den TPU-Standardpfad.
+> Upgrade 04.09.2026 (Kostenbasis je Seite in Position): Slot 493209096, 604 440 B. Gotcha: bei laufender
+> Engine liefert Key 1 sofort 429; Deploy dann mit `RPC=$SOLANA_DEVNET_RPC_URL_3` (Web-Key) fahren.
+> Upgrade 05.09.2026 (Review-Fixes: `open_exposure_usd` im Vault, `rent_payer` in Position, Sell-Exposure-Guard,
+> Resolve-Konsistenz, Handelsschluss per Uhr): Slot 493472620, 611 472 B. Layouts: Position 161 B, Market 273 B,
+> LpVault unverändert 225 B (Padding 40 → 32). Es gab vor dem Upgrade 0 Position-Accounts, daher keine Migration.
+
+## Programm & Authority
+
+| Programm | Program ID | Upgrade-Authority |
+|---|---|---|
+| battle | `GTaeCsKK4YUYvUngrBuDjReAPhe1Kp9hAS71iYH8v4CB` | `A5u8zXokDHLiV7DxEhZAXZJUPzKpZNFi3Uw2kFKXG3BZ` (`~/.config/solana/id.json` = `SOLANA_PAYER_*`) |
+
+- Programm-Keypair: `target/deploy/battle-keypair.json` (gitignored), Backup sofort nach
+  `anchor keys list` nach `~/.config/solana/battle-devnet-keypair.json`. Verlieren = neue Program ID = neues Bootstrap.
+- Admin, Keeper-Authority und Faucet-Payer sind auf Devnet derselbe Key. Vor Mainnet: Admin auf
+  Cold-Key/Multisig, Keeper-Hot-Key rotieren.
+
+## Toolchain (Anchor 1.1.2 + Agave 3.1.10, per avm) — auf dieser Maschine verifiziert 04.09.2026
+
+```bash
+export PATH="$HOME/.avm/bin:$HOME/.cargo/bin:$HOME/.local/share/solana/install/active_release/bin:$PATH"
+anchor --version   # anchor-cli 1.1.2  (Anchor.toml [toolchain] pinnt das)
+solana --version   # solana-cli 3.1.10 (Agave)
+```
+
+- `~/.cargo/bin/anchor` und `/opt/homebrew/bin/anchor` sind alte 0.30.1, deshalb `~/.avm/bin` vorn im PATH.
+- web3-equity-platform braucht Anchor 0.30.1 + Agave 1.18.20; nach Arbeit dort zurück auf
+  `avm use 1.1.2` und `agave-install init 3.1.10`.
+
+## RPC — Helius-Devnet, nicht der öffentliche Endpunkt
+
+`SOLANA_DEVNET_RPC_URL` in `.env.local`. Der öffentliche `api.devnet.solana.com` verwirft Buffer-Writes und drosselt.
+
+```bash
+RPC=$(grep '^SOLANA_DEVNET_RPC_URL=' .env.local | cut -d= -f2-)
+```
+
+## Schritt 0 — Pre-flight (nur lesen)
+
+```bash
+solana address --keypair ~/.config/solana/id.json                 # muss die Authority sein
+solana balance --keypair ~/.config/solana/id.json --url "$RPC"    # ≥ 10 SOL für einen Erst-Deploy (Rent ≈ 2 × Binärgröße)
+solana program show GTaeCsKK4YUYvUngrBuDjReAPhe1Kp9hAS71iYH8v4CB --url "$RPC"                     # ab dem zweiten Deploy
+```
+`Data Length` und `Last Deployed In Slot` notieren, Vergleich in Schritt 2/4.
+
+## Schritt 1 — Bauen + Rust-Unit-Tests
+
+```bash
+anchor build                       # target/deploy/battle.so, target/idl/battle.json, target/types/battle.ts
+cargo test -p battle --lib         # Fixed-Point-Mathe: CPMM, L(τ), Gebühren, Vault-Buchhaltung
+```
+Null Warnungen ist der Sollzustand.
+
+Unter `programs/` darf NUR `battle/` liegen. Anchor hält jedes Verzeichnis dort für ein Programm.
+Tests liegen in `tests/battle/`, Vitest-`cacheDir` außerhalb von `programs/`.
+
+## Schritt 2 — Programm-Tests (LiteSVM, kein Validator) + IDL-Sync
+
+```bash
+npm run battle:sync-idl            # IDL + Typen → packages/domain/src/program/{idl.json,types.ts}
+npm run test:program               # tests/battle/*.test.ts gegen target/deploy/battle.so
+```
+Die Suite fährt Bootstrap → LP-Deposit → Markt öffnen → Ticks → Käufe/Verkäufe → Auflösung → Claims
+→ LP-Withdraw und prüft nach jedem Schritt die Solvenz-Invarianten:
+`collateral_vault + liquidity_vault ≥ offene Liability aller Märkte`, `Σ shares · nav = owned_liquidity`,
+Gebühren-Akkumulator monoton. Erwartete Zahlen sind handgerechnet; bei Formeländerungen die
+Kommentare in der Suite nachziehen, nicht blind anpassen. `npm run check` enthält alles.
+
+### Größe gegen allokierten Platz prüfen (Upgrade)
+
+```bash
+stat -f%z target/deploy/battle.so                                 # neue Binärgröße
+solana program show GTaeCsKK4YUYvUngrBuDjReAPhe1Kp9hAS71iYH8v4CB --url "$RPC" | grep "Data Length" # allokiert
+```
+Ist die Binärdatei größer als `Data Length`, scheitert das Upgrade mit
+`account data too small for instruction`. Vorher erweitern (16 KB Puffer):
+```bash
+solana program extend GTaeCsKK4YUYvUngrBuDjReAPhe1Kp9hAS71iYH8v4CB 16384 --url "$RPC"
+```
+
+## Schritt 3 — Deploy (resumable über kontrolliertes Buffer-Keypair)
+
+Kein `--use-rpc`! Damit lief in Stock-Comparison ein Deploy 15 min und brach ab. Der TPU-Standardpfad
+schreibt parallel und braucht ~15 s.
+
+```bash
+solana-keygen new --no-bip39-passphrase --force --silent -o target/deploy/battle-buffer.json   # EINMAL je Deploy
+
+solana program deploy target/deploy/battle.so \
+  --program-id target/deploy/battle-keypair.json \
+  --buffer target/deploy/battle-buffer.json \
+  --keypair ~/.config/solana/id.json \
+  --url "$RPC" \
+  --with-compute-unit-price 100000 \
+  --max-sign-attempts 30
+```
+Erfolg: `Program Id: …`, Exit 0. Meldet er `N write transactions failed`, denselben Befehl
+erneut ausführen (jeder Lauf macht Fortschritt). Verwaiste Buffer später mit
+`solana program close <BUFFER> --url "$RPC"` einsammeln.
+
+## Schritt 4 — Verifizieren
+
+```bash
+solana program show GTaeCsKK4YUYvUngrBuDjReAPhe1Kp9hAS71iYH8v4CB --url "$RPC" | grep -E "Authority|Last Deployed|Data Length"
+```
+`Last Deployed In Slot` muss neuer sein als in Schritt 0; Authority = Payer.
+
+## Schritt 5 — Bootstrap (idempotent)
+
+```bash
+npx tsx scripts/create-test-usdc-mint.ts        # EINMALIG; Ergebnis als TEST_USDC_MINT in .env.local (aktuell AfJNaMhb8Fm5Gsw2FVCgFUa2weaARkhiZTA7LLEgxdE4)
+npx tsx scripts/bootstrap.ts --deposit 20000    # Config, LP-Vault, Payer als erster LP (idempotent; --deposit optional)
+npx tsx scripts/devnet-smoke.ts                 # open → tick → buy → sell → resolve → claim-crank gegen die Chain (04.09.2026: OK, ~2 s je Tx)
+npx tsx scripts/devnet-session-smoke.ts         # create_session → buy/sell per Session-Key → revoke (der Web-Trade-Pfad)
+npx tsx scripts/void-stale.ts                   # Engine STOPPEN, dann alle on-chain offenen Märkte voiden (der Keeper tut das beim Start und alle 2 min selbst; Resolve/Void werden 3× versucht)
+```
+Legt nur Fehlendes an. Nach einem Devnet-Reset: Programm neu deployen, Bootstrap erneut.
+Treasury ist die ATA der Config-PDA, nie eine Nutzer-Wallet (sonst `ConstraintDuplicateMutableAccount`,
+wenn dieselbe Wallet handelt).
+
+### Datenbank (Neon)
+
+`DATABASE_URL` in `.env.local` (Neon, direkte URL für Migrationen). `npm run db:generate` →
+Migrationsdatei prüfen → `npm run db:migrate`. Hinweis aus Stock-Comparison: Neons Free-Plan hat
+dort am 04.09.2026 das Transfer-Limit gerissen; Ticks deshalb schlank halten (nur bei
+Score-Änderung schreiben, 30 Tage aufbewahren) und bei Bedarf auf Railway-Postgres wechseln.
+
+## Schritt 6 — Railway + Commit
+
+Engine braucht `SOLANA_PAYER_SECRET_KEY`/`_PUBKEY`, `SOLANA_DEVNET_RPC_URL`, `TEST_USDC_MINT`,
+`DATABASE_URL`, `EULER_API_KEY`; Web `TEST_USDC_MINT`, `SOLANA_DEVNET_RPC_URL_3` (eigener Key nur für Nutzer-Transaktionen), `NEXT_PUBLIC_SOLANA_DEVNET_RPC_URL`,
+`NEXT_PUBLIC_PRIVY_*`, `PRIVY_APP_SECRET`, `ARCJET_*`, `NEXT_PUBLIC_WS_URL`, `DATABASE_URL`.
+Nie zwei Keeper parallel (lokal + Railway): Ticks würden sich gegenseitig als veraltet abweisen.
+
+```bash
+git add programs/ packages/domain/src/program/ tests/ scripts/bootstrap.ts apps/engine/src/keeper/ Anchor.toml Cargo.toml Cargo.lock DEPLOY.md
+git commit -m "feat(battle): …"       # nur nach Armins Freigabe
+```
+
+## Gotchas (aus Stock-Comparison, haben dort tatsächlich gebissen)
+
+| Symptom | Ursache | Fix |
+|---|---|---|
+| `Error reading manifest from path: programs/<dir>/Cargo.toml` | Fremdes Verzeichnis unter `programs/` | Nur Programme unter `programs/`; Tests in `tests/`, Vitest `cacheDir` außerhalb |
+| `Access violation in stack frame 5` bei `init_lp_vault` | Vier `init`-Token-Accounts in einer Ix sprengen den 4-KB-Stack | Alle Accounts der Ix boxen (`Box<Account<…>>`) |
+| `struct takes 1 lifetime argument but 4 were supplied` | Anchor 1.x: `Context<'info, T>` | Signatur `Context<'info, PostTick<'info>>` |
+| `expected Pubkey, found AccountInfo` in `CpiContext::new` | Anchor 1.x: `CpiContext::new(program_id: Pubkey, …)` | `*token_program.key` übergeben |
+| `unresolved import crate::__client_accounts_*` | `#[program]` braucht Glob-Re-Exports der Instruktionsmodule | `pub use instructions::…::*;` behalten, `handler` als `pub(crate)` |
+| Deploy läuft > 10 min, dann `Max retries exceeded` | `--use-rpc` | Flag weglassen |
+| `N write transactions failed` | Devnet/Helius verwirft Buffer-Writes | Denselben Deploy-Befehl erneut (Buffer-Keypair) |
+| `account data too small for instruction` | Binärdatei größer als ProgramData | `solana program extend`, dann Deploy |
+| Deploy ok, altes Verhalten im Client | IDL nicht synchronisiert | `npm run battle:sync-idl`, Typecheck |
+| `ConstraintDuplicateMutableAccount` (2040) an `treasury` | Treasury war eine Nutzer-ATA | Treasury = ATA der Config-PDA |
+| `next build`: `'@anchor-lang/core' does not contain a default export` | Paket ohne `exports`-Map: Webpack ESM, Node CJS | Namespace-Import beidseitig auflösen (Muster `program.ts` aus Stock-Comparison), `serverExternalPackages`, Client-Komponenten importieren nur Konstanten |
+
+## Account-Layout-Regel (Upgrades ohne Migration)
+
+Neue Felder verbrauchen `_padding`-Bytes, `LEN` bleibt byte-identisch (kein `realloc`); alte Konten
+liefern `0`, als Default behandeln. Neue Fähigkeiten als NEUE Instruktionen, nie durch Ändern der
+Account-Liste oder Args bestehender Instruktionen. Reservierte Puffer: Config 64 B, LpVault 40 B,
+LpPosition 32 B, Market 64 B (Phase 2: pm-AMM-Felder), Position 24 B (8 B gingen am 04.09.2026 an
+`cost_basis_b`), Session 32 B.

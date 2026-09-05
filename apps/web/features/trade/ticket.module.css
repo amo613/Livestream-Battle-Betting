@@ -1,0 +1,213 @@
+.ticket {
+  display: flex;
+  flex-direction: column;
+  min-height: 100%;
+}
+.head {
+  padding: 20px 20px 16px;
+  border-bottom: 1px solid var(--line);
+}
+.title {
+  font-size: 24px;
+  line-height: 0.9;
+  letter-spacing: -0.02em;
+  font-variation-settings:
+    'wdth' 66,
+    'wght' 900;
+  margin-bottom: 5px;
+}
+.sides {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+}
+.sideBtn {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 5px;
+  padding: 14px 16px 15px;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  background: transparent;
+  cursor: pointer;
+  text-align: left;
+  min-width: 0;
+  transition:
+    background 160ms var(--ease),
+    color 160ms var(--ease);
+}
+.sideA {
+  border-right: 1px solid var(--line);
+  color: var(--side-a);
+}
+.sideB {
+  color: var(--side-b);
+}
+.sideA.sel {
+  background: var(--side-a);
+  color: var(--accent-text);
+}
+.sideB.sel {
+  background: var(--side-b);
+  color: var(--accent-text);
+}
+.sideBtn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.sideName {
+  font-family: var(--font-mono);
+  font-size: 9px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  opacity: 0.75;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sidePrice {
+  font-size: 34px;
+  line-height: 1;
+  letter-spacing: -0.03em;
+  font-variation-settings:
+    'wdth' 64,
+    'wght' 900;
+  text-transform: none;
+}
+
+.block {
+  padding: 16px 20px;
+  border-bottom: 1px solid var(--line);
+}
+.presets {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 6px;
+}
+.preset {
+  border: 1px solid var(--line-strong);
+  background: transparent;
+  color: var(--text-2);
+  padding: 9px 0;
+  cursor: pointer;
+  font-family: var(--font-mono);
+  font-size: 13px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.preset:hover {
+  border-color: var(--text-2);
+  color: var(--text);
+}
+.presetSel {
+  border-color: var(--text);
+  background: var(--text);
+  color: var(--accent-text);
+}
+.presetSel:hover {
+  color: var(--accent-text);
+}
+.amount {
+  grid-column: 1 / -1;
+  height: 36px;
+  text-align: right;
+  font-size: 13px;
+}
+
+.quote {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+.line {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 10px;
+}
+.k {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text-muted);
+}
+.v {
+  font-size: 14px;
+  font-weight: 600;
+}
+.payoutLine {
+  padding-top: 11px;
+  border-top: 1px solid var(--line);
+}
+.payoutLabel {
+  font-size: 14px;
+  font-variation-settings:
+    'wdth' 80,
+    'wght' 700;
+}
+.payout {
+  font-size: 20px;
+  font-weight: 700;
+  color: var(--accent);
+}
+.cta {
+  width: 100%;
+  height: 52px;
+  font-size: 19px;
+}
+.hint {
+  margin-top: 10px;
+  font-family: var(--font-mono);
+  font-size: 9px;
+  line-height: 1.6;
+  letter-spacing: 0.04em;
+  color: var(--text-faint);
+  text-transform: uppercase;
+}
+.status {
+  min-height: 18px;
+  margin-top: 8px;
+  font-size: 12px;
+}
+.requote {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.step {
+  color: var(--text-faint);
+}
+.stepOn {
+  color: var(--text);
+}
+
+.position {
+  margin-top: auto;
+  padding: 16px 20px 20px;
+  border-top: 1px solid var(--line);
+  background: var(--bg1);
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.pos {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.posName {
+  font-variation-settings:
+    'wdth' 84,
+    'wght' 600;
+  font-size: 14px;
+}
+.posEmpty {
+  font-size: 17px;
+  color: var(--text-ghost);
+  font-variation-settings:
+    'wdth' 70,
+    'wght' 800;
+}
+.sellBtn {
+  width: 100%;
+}

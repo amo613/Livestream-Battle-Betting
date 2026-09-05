@@ -1,0 +1,493 @@
+/* Battle-Seite (Redesign 05.09.2026): links Duell, Streams, Chart, Ereignisse; rechts das Ticket (312 px). */
+.grid {
+  display: block;
+}
+.main {
+  min-width: 0;
+}
+.ticket {
+  border-top: 1px solid var(--line);
+  background: var(--bg1);
+}
+@media (min-width: 1040px) {
+  .grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 312px;
+    align-items: start;
+  }
+  .ticket {
+    position: sticky;
+    top: 96px;
+    height: calc(100vh - 96px);
+    overflow-y: auto;
+    border-top: 0;
+    border-left: 1px solid var(--line);
+    display: flex;
+    flex-direction: column;
+  }
+}
+.demo {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  padding: 10px 20px;
+  border-bottom: 1px solid var(--line);
+}
+
+/* ---- Duell -------------------------------------------------------------- */
+.duel {
+  position: relative;
+  overflow: hidden;
+  height: 360px;
+  border-bottom: 1px solid var(--line);
+}
+.duelA,
+.duelB,
+.duelSeam {
+  position: absolute;
+  inset: 0;
+}
+.duelA {
+  background:
+    radial-gradient(ellipse at 30% 60%, rgba(10, 10, 9, 0) 30%, rgba(10, 10, 9, 0.45) 100%),
+    repeating-linear-gradient(114deg, rgba(10, 10, 9, 0.22) 0 2.4px, transparent 2.4px 6px),
+    var(--side-a);
+}
+.duelB {
+  background:
+    radial-gradient(ellipse at 70% 40%, rgba(10, 10, 9, 0) 30%, rgba(10, 10, 9, 0.45) 100%),
+    repeating-linear-gradient(114deg, rgba(10, 10, 9, 0.22) 0 2.4px, transparent 2.4px 6px),
+    var(--side-b);
+  clip-path: polygon(calc(var(--seam) + 90px) 0, 100% 0, 100% 100%, calc(var(--seam) - 90px) 100%);
+  transition: clip-path 900ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.duelSeam {
+  background: var(--bg0);
+  clip-path: polygon(calc(var(--seam) + 84px) 0, 100% 0, 100% 100%, calc(var(--seam) - 96px) 100%);
+  transition: clip-path 900ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.duelLeft,
+.duelRight {
+  position: absolute;
+  color: var(--bg0);
+  max-width: 60%;
+  padding: 36px 40px;
+}
+.duelLeft {
+  left: 0;
+  top: 0;
+  padding-top: 64px;
+}
+.duelRight {
+  right: 0;
+  bottom: 0;
+  text-align: right;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+}
+.duelTag {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 6px;
+}
+.duelTagRight {
+  margin: 8px 0 0;
+  justify-content: flex-end;
+}
+.sideTag {
+  font-family: var(--font-mono);
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  background: var(--bg0);
+  padding: 4px 7px;
+}
+.points {
+  font-size: 11px;
+  letter-spacing: 0.04em;
+  opacity: 0.7;
+  transition: opacity 300ms var(--ease);
+}
+.flash {
+  opacity: 1;
+  animation: bm-breathe 1s var(--ease);
+}
+.duelName {
+  font-size: 38px;
+  line-height: 0.86;
+  letter-spacing: -0.04em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
+.duelNum {
+  display: flex;
+  align-items: baseline;
+  gap: 4px;
+  margin-top: 6px;
+}
+.duelRight .duelNum {
+  margin: 0 0 6px;
+}
+.big {
+  font-size: 124px;
+  line-height: 0.78;
+  letter-spacing: -0.05em;
+}
+.pctSign {
+  font-variation-settings:
+    'wdth' 70,
+    'wght' 800;
+  font-size: 30px;
+}
+.clockTile {
+  position: absolute;
+  left: 50%;
+  top: 0;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 12px 20px;
+  background: var(--bg0);
+  white-space: nowrap;
+  clip-path: polygon(0 0, 100% 0, 100% calc(100% - 12px), calc(100% - 12px) 100%, 12px 100%, 0 calc(100% - 12px));
+}
+.clock {
+  font-size: 34px;
+  font-weight: 600;
+  letter-spacing: -0.03em;
+  line-height: 1;
+  min-width: 4ch;
+  text-align: center;
+  transition: color 300ms var(--ease);
+}
+.clockWarn {
+  color: var(--count-warn);
+}
+.clockCritical {
+  color: var(--count-critical);
+}
+.clockSep {
+  width: 1px;
+  height: 22px;
+  background: var(--line-strong);
+}
+.state {
+  font-family: var(--font-mono);
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+.stateOn {
+  color: var(--accent);
+}
+.stateWarn {
+  color: var(--count-warn);
+}
+.stateOff {
+  color: var(--text-faint);
+}
+.tick {
+  font-family: var(--font-mono);
+  font-size: 9px;
+  letter-spacing: 0.12em;
+  color: var(--text-faint);
+  text-transform: uppercase;
+}
+
+/* ---- Streams ------------------------------------------------------------ */
+.strip {
+  display: flex;
+  height: 300px;
+  background: var(--bg0);
+  border-bottom: 1px solid var(--line);
+}
+.frame {
+  position: relative;
+  overflow: hidden;
+  flex: 1;
+  min-width: 0;
+  background: var(--bg2);
+}
+.frameA {
+  clip-path: polygon(0 0, 100% 0, calc(100% - 56px) 100%, 0 100%);
+}
+.frameB {
+  margin-left: -48px;
+  clip-path: polygon(56px 0, 100% 0, 100% 100%, 0 100%);
+}
+.video {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.ghost {
+  position: absolute;
+  bottom: -6%;
+  font-size: 320px;
+  line-height: 0.8;
+  letter-spacing: -0.06em;
+  color: transparent;
+  user-select: none;
+  pointer-events: none;
+}
+.ghostA {
+  left: 30%;
+  -webkit-text-stroke: 1.5px rgba(255, 92, 58, 0.35);
+}
+.ghostB {
+  right: 30%;
+  -webkit-text-stroke: 1.5px rgba(53, 230, 225, 0.35);
+}
+.frameBar {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  height: 3px;
+  animation: bm-breathe 2.2s ease-in-out infinite;
+}
+.frameBarA {
+  background: var(--side-a);
+}
+.frameBarB {
+  background: var(--side-b);
+  animation-delay: 1.1s;
+}
+.frameChip,
+.frameFoot {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-family: var(--font-mono);
+  font-size: 9px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--text);
+}
+.frameChip {
+  top: 18px;
+}
+.frameFoot {
+  bottom: 18px;
+}
+.frameChipA,
+.frameFootA {
+  left: 40px;
+}
+.frameChipB,
+.frameFootB {
+  right: 40px;
+  flex-direction: row-reverse;
+}
+.tiktok {
+  background: var(--bg4);
+  padding: 5px 9px;
+  color: var(--text);
+}
+.tiktok:hover {
+  background: var(--accent);
+  color: var(--accent-text);
+}
+
+/* ---- Chart, Momentum, Score -------------------------------------------- */
+.charts {
+  padding: 56px 44px 44px;
+}
+.sectionHead {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 28px;
+  flex-wrap: wrap;
+  margin-bottom: 36px;
+}
+.micro {
+  margin-top: 44px;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 44px;
+}
+.microHead {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  margin-bottom: 12px;
+}
+.momentum {
+  height: 62px;
+}
+
+/* ---- Ereignisse ---------------------------------------------------------- */
+.events {
+  border-top: 1px solid var(--line);
+  padding: 56px 44px 90px;
+  display: grid;
+  grid-template-columns: 220px minmax(0, 1fr);
+  gap: 48px;
+}
+.eventsMeta {
+  margin-top: 14px;
+  line-height: 1.8;
+}
+.eventRow {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 13px 0;
+  border-bottom: 1px solid var(--line-soft);
+}
+.eventFresh {
+  padding: 18px 0;
+}
+.eventFresh .eventText {
+  font-size: 22px;
+}
+.eventTime {
+  font-size: 11px;
+  color: var(--text-ghost);
+  flex: 0 0 72px;
+}
+.diamond {
+  width: 8px;
+  height: 8px;
+  flex: 0 0 8px;
+  background: var(--text-2);
+  transform: rotate(45deg);
+}
+.diamondA {
+  background: var(--side-a);
+}
+.diamondB {
+  background: var(--side-b);
+}
+.eventText {
+  font-variation-settings:
+    'wdth' 84,
+    'wght' 600;
+  font-size: 15px;
+  letter-spacing: -0.01em;
+  text-wrap: pretty;
+}
+.eventNew {
+  margin-left: auto;
+}
+
+/* ---- Schmal (< 1040) und Mobile ---------------------------------------- */
+@media (max-width: 1039px) {
+  .duel {
+    height: 320px;
+  }
+  .duelName {
+    font-size: 30px;
+  }
+  .big {
+    font-size: 96px;
+  }
+  .strip {
+    height: 250px;
+  }
+  .ghost {
+    font-size: 260px;
+  }
+  .micro {
+    grid-template-columns: 1fr;
+  }
+  .events {
+    grid-template-columns: 1fr;
+    gap: 24px;
+  }
+}
+@media (max-width: 760px) {
+  .duel {
+    height: 300px;
+  }
+  .duelLeft,
+  .duelRight {
+    padding: 22px 20px;
+  }
+  .duelLeft {
+    padding-top: 58px;
+  }
+  .duelName {
+    font-size: 24px;
+  }
+  .big {
+    font-size: 72px;
+  }
+  .pctSign {
+    font-size: 20px;
+  }
+  .duelB {
+    clip-path: polygon(calc(var(--seam) + 40px) 0, 100% 0, 100% 100%, calc(var(--seam) - 40px) 100%);
+  }
+  .duelSeam {
+    clip-path: polygon(calc(var(--seam) + 34px) 0, 100% 0, 100% 100%, calc(var(--seam) - 46px) 100%);
+  }
+  .clockTile {
+    left: auto;
+    right: 0;
+    transform: none;
+    gap: 10px;
+    padding: 10px 14px;
+    clip-path: polygon(0 0, 100% 0, 100% 100%, 12px 100%, 0 calc(100% - 12px));
+  }
+  .clock {
+    font-size: 26px;
+  }
+  .tick {
+    display: none;
+  }
+  .strip {
+    flex-direction: column;
+    height: auto;
+  }
+  .frame {
+    height: 220px;
+    flex: none;
+  }
+  .frameA {
+    clip-path: none;
+    border-bottom: 1px solid var(--line);
+  }
+  .frameB {
+    margin-left: 0;
+    clip-path: none;
+  }
+  .ghost {
+    font-size: 220px;
+  }
+  .ghostA {
+    left: -2%;
+  }
+  .ghostB {
+    right: -2%;
+  }
+  .frameChipA,
+  .frameFootA {
+    left: 18px;
+  }
+  .frameChipB,
+  .frameFootB {
+    right: 18px;
+  }
+  .charts {
+    padding: 32px 18px 28px;
+  }
+  .events {
+    padding: 36px 18px 60px;
+  }
+  .eventFresh .eventText {
+    font-size: 18px;
+  }
+}

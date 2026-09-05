@@ -1,0 +1,55 @@
+//! Oracle-Tick (Keeper): Scores, Restzeit, Modellpreis ⇒ neue Tiefe und Reserven; Pause-Regeln.
+use anchor_lang::prelude::*;
+
+use crate::constants::*;
+use crate::errors::BattleError;
+use crate::events::TickPosted;
+use crate::state::{Config, Market, TickPayload};
+use crate::utils::curve::{apply_tick, is_score_jump};
+
+#[derive(Accounts)]
+pub struct PostTick<'info> {
+    pub keeper: Signer<'info>,
+    #[account(seeds = [CONFIG_SEED], bump = config.bump, constraint = config.keeper_authority == keeper.key() @ BattleError::NotAuthorized)]
+    pub config: Box<Account<'info, Config>>,
+    #[account(mut, seeds = [MARKET_SEED, &market.battle_id.to_le_bytes()], bump = market.bump)]
+    pub market: Box<Account<'info, Market>>,
+}
+
+pub(crate) fn handler(ctx: Context<PostTick>, t: TickPayload) -> Result<()> {
+    let m = &mut ctx.accounts.market;
+    require!(m.status != MARKET_RESOLVED && m.status != MARKET_VOID, BattleError::MarketFinalized);
+    require!(t.tick_id > m.tick_id, BattleError::TickNotNewer);
+    require!((P_MIN_BPS as u16..=P_MAX_BPS as u16).contains(&t.p_model_bps), BattleError::InvalidParam);
+    require!(t.tau_s <= m.duration_s, BattleError::InvalidParam);
+
+    // Erster Tick mit echten Scores ist kein „Sprung“ (vorher stand 0:0).
+    let first = m.score_a == 0 && m.score_b == 0;
+    let jump = !first && is_score_jump(m.score_a, m.score_b, t.score_a, t.score_b);
+
+    let (l, _p_target, r_a, r_b) = apply_tick(m.l0, t.tau_s, m.duration_s, t.p_model_bps, m.r_a, m.r_b)?;
+    m.l = l;
+    m.r_a = r_a;
+    m.r_b = r_b;
+    m.p_model_bps = t.p_model_bps;
+    m.p_pool_bps = crate::utils::curve::price_a_bps(r_a, r_b)?;
+    m.tick_id = t.tick_id;
+    m.tau_s = t.tau_s;
+    m.score_a = t.score_a;
+    m.score_b = t.score_b;
+    m.status = if t.tau_s < SUSPEND_TAU_S || jump { MARKET_SUSPENDED } else { MARKET_OPEN };
+
+    emit!(TickPosted {
+        market: m.key(),
+        tick_id: t.tick_id,
+        tau_s: t.tau_s,
+        score_a: t.score_a,
+        score_b: t.score_b,
+        p_model_bps: t.p_model_bps,
+        p_pool_bps: m.p_pool_bps,
+        l,
+        status: m.status,
+        timestamp: Clock::get()?.unix_timestamp,
+    });
+    Ok(())
+}

@@ -1,0 +1,175 @@
+//! Accounts (PLAN.md §5). Manuelle LEN-Blöcke mit Byte-Kommentar je Feld; Padding für spätere
+//! Felder (Erweiterung ohne realloc, Regel aus DEPLOY.md).
+use anchor_lang::prelude::*;
+
+/// PDA [b"config"] — Autoritäten, Mint, Gebühren, Kurven-Defaults.
+#[account]
+pub struct Config {
+    pub admin: Pubkey,               // 32
+    pub pending_admin: Pubkey,       // 32
+    pub keeper_authority: Pubkey,    // 32 — Hot-Key der Engine: open/tick/resolve/void
+    pub usdc_mint: Pubkey,           // 32
+    pub treasury_usdc: Pubkey,       // 32 — Protokoll-Anteil der Gebühren (ATA der Config-PDA)
+    pub protocol_fee_share_bps: u16, // 2  — Anteil jeder Handelsgebühr an die Treasury, Rest LPs
+    pub fee_base_bps: u16,           // 2  — 100 = 1 %
+    pub fee_ramp_bps: u16,           // 2  — 300 = +3 % am Ende
+    pub e_max_bps: u16,              // 2  — Haus-Exposure-Deckel je Markt relativ zu l0 (4000 = 40 %)
+    pub default_curve_type: u8,      // 1  — 0 = CPMM (Phase 2: pm-AMM)
+    pub paused: bool,                // 1
+    pub bump: u8,                    // 1
+    pub _padding: [u8; 64],          // 64
+}
+
+impl Config {
+    pub const LEN: usize = 8 + 32 * 5 + 2 * 4 + 1 + 1 + 1 + 64; // 243
+}
+
+/// PDA [b"lp_vault"] — der eine Vault für alle Märkte. Buchwerte statt Token-Balances.
+#[account]
+pub struct LpVault {
+    pub liquidity_vault: Pubkey,           // 32 — LP-Kapital (owned) — die Gegenseite
+    pub collateral_vault: Pubkey,          // 32 — Σ Einsätze offener/aufgelöster Märkte
+    pub fee_vault: Pubkey,                 // 32 — abholbare LP-Fees (Akkumulator je Anteil)
+    pub owned_liquidity_usd: u64,          // 8
+    pub total_locked_usd: u64,             // 8  — Σ e_max offener Märkte
+    pub total_shares: u64,                 // 8
+    pub fee_pool_usd: u64,                 // 8
+    pub acc_fee_per_share: u128,           // 16
+    pub lock_seconds: u32,                 // 4
+    pub max_utilization_open_bps: u16,     // 2
+    pub max_utilization_withdraw_bps: u16, // 2
+    pub min_deposit_usd: u64,              // 8
+    pub cum_fees_usd: u64,                 // 8  — Info
+    pub cum_house_pnl: i64,                // 8  — Info: Σ Markt-Ergebnisse aus Sicht des Hauses
+    pub bump: u8,                          // 1
+    pub open_exposure_usd: u64,            // 8  — Σ exposure() offener Märkte (worst case); NAV = owned − das
+    pub _padding: [u8; 32],                // 32
+}
+
+impl LpVault {
+    pub const LEN: usize = 8 + 32 * 3 + 8 + 8 + 8 + 8 + 16 + 4 + 2 + 2 + 8 + 8 + 8 + 1 + 8 + 32; // 225, byte-identisch
+}
+
+/// PDA [b"lp_position", owner]
+#[account]
+pub struct LpPosition {
+    pub owner: Pubkey,        // 32
+    pub shares: u64,          // 8
+    pub principal_usd: u64,   // 8
+    pub fee_checkpoint: u128, // 16
+    pub fees_claimed_usd: u64, // 8
+    pub unlock_ts: i64,       // 8
+    pub bump: u8,             // 1
+    pub _padding: [u8; 31],   // 31
+}
+
+impl LpPosition {
+    pub const LEN: usize = 8 + 32 + 8 + 8 + 16 + 8 + 8 + 1 + 31; // 120
+}
+
+/// PDA [b"market", battle_id LE] — ein Markt je TikTok-Battle.
+#[account]
+pub struct Market {
+    pub battle_id: u64,        // 8
+    pub creator_a: u64,        // 8  — TikTok user_id des Hosts (Seite A)
+    pub creator_b: u64,        // 8  — Seite B
+    pub status: u8,            // 1  — 0 Open, 1 Suspended, 2 Resolved, 3 Void
+    pub curve_type: u8,        // 1  — 0 CPMM
+    pub winner: u8,            // 1  — 0 keiner, 1 A, 2 B
+    pub halted: bool,          // 1  — Admin/Keeper-Stopp unabhängig vom Tick-Status
+    pub bump: u8,              // 1
+    pub l0: u64,               // 8
+    pub l: u64,                // 8  — L(τ)
+    pub r_a: u128,             // 16
+    pub r_b: u128,             // 16
+    pub p_model_bps: u16,      // 2
+    pub p_pool_bps: u16,       // 2  — Pool-Preis A nach dem letzten Tick/Trade
+    pub tick_id: u64,          // 8
+    pub tau_s: u32,            // 4
+    pub duration_s: u32,       // 4
+    pub start_ms: i64,         // 8
+    pub end_ms: i64,           // 8
+    pub shares_out_a: u64,     // 8
+    pub shares_out_b: u64,     // 8
+    pub collateral_in: u64,    // 8  — netto im collateral_vault für diesen Markt
+    pub cost_basis_total: u64, // 8  — Σ position.cost_basis (Void-Refunds)
+    pub e_max: u64,            // 8
+    pub house_paid: u64,       // 8  — schon aus dem liquidity_vault gezogen (Verkäufe über collateral_in)
+    pub score_a: u64,          // 8
+    pub score_b: u64,          // 8
+    pub opened_ts: i64,        // 8
+    pub finalized_ts: i64,     // 8
+    pub house_pnl: i64,        // 8
+    pub void_reason: u8,       // 1
+    pub _padding: [u8; 63],    // 63
+}
+
+impl Market {
+    pub const LEN: usize = 8 + 8 * 3 + 5 + 8 + 8 + 16 + 16 + 2 + 2 + 8 + 4 + 4 + 8 + 8 + 8 * 6 + 8 * 2 + 8 * 3 + 1 + 63; // 273
+}
+
+/// PDA [b"position", market, owner]
+#[account]
+pub struct Position {
+    pub owner: Pubkey,      // 32
+    pub market: Pubkey,     // 32
+    pub shares_a: u64,      // 8
+    pub shares_b: u64,      // 8
+    pub cost_basis_a: u64,  // 8  — netto eingezahlt auf A abzüglich anteilig verkaufter Kosten
+    pub bump: u8,           // 1
+    pub cost_basis_b: u64,  // 8  — dito für B (aus dem Padding; eine gemeinsame Basis erstattete bei
+    //                              Void 0, wenn eine Seite komplett verkauft war, Befund 04.09.2026)
+    pub rent_payer: Pubkey, // 32 — wer die Rent gezahlt hat (Owner oder Session-Key); Claim schließt dorthin
+    pub _padding: [u8; 24], // 24
+}
+
+impl Position {
+    pub const LEN: usize = 8 + 32 + 32 + 8 + 8 + 8 + 1 + 8 + 32 + 24; // 161 (05.09.2026: +rent_payer; Positionen leben nur bis zum Claim)
+}
+
+/// PDA [b"session", owner, session_key] — Browser-Key, der buy/sell ohne Popup signiert.
+/// Der Owner delegiert per SPL-approve sein tUSDC-Konto an diese PDA (Client-seitig im selben Tx).
+#[account]
+pub struct Session {
+    pub owner: Pubkey,       // 32
+    pub session_key: Pubkey, // 32
+    pub expires_ts: i64,     // 8
+    pub max_spend_usd: u64,  // 8
+    pub spent_usd: u64,      // 8
+    pub bump: u8,            // 1
+    pub _padding: [u8; 32],  // 32
+}
+
+impl Session {
+    pub const LEN: usize = 8 + 32 + 32 + 8 + 8 + 8 + 1 + 32; // 129
+}
+
+#[derive(AnchorSerialize, AnchorDeserialize, Clone, Copy, Debug)]
+pub struct LpVaultParams {
+    pub lock_seconds: u32,
+    pub max_utilization_open_bps: u16,
+    pub max_utilization_withdraw_bps: u16,
+    pub min_deposit_usd: u64,
+}
+
+#[derive(AnchorSerialize, AnchorDeserialize, Clone, Copy, Debug)]
+pub struct OpenMarketParams {
+    pub battle_id: u64,
+    pub creator_a: u64,
+    pub creator_b: u64,
+    pub p0_bps: u16,
+    pub l0: u64,
+    pub duration_s: u32,
+    pub start_ms: i64,
+    pub tau_s: u32,
+}
+
+/// Payload eines Oracle-Ticks. Phase 2 hängt die Signaturprüfung an diesen Struct.
+#[derive(AnchorSerialize, AnchorDeserialize, Clone, Copy, Debug)]
+pub struct TickPayload {
+    pub score_a: u64,
+    pub score_b: u64,
+    pub tau_s: u32,
+    pub p_model_bps: u16,
+    pub tick_id: u64,
+}
