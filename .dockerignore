@@ -1,0 +1,17 @@
+node_modules
+**/node_modules
+.next
+**/.next
+.git
+.env
+.env.*
+*.local
+data
+data_run0
+target
+test-ledger
+.anchor
+*.log
+*.tsbuildinfo
+coverage
+.DS_Store

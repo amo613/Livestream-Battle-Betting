@@ -1,0 +1,39 @@
+# Web: Next.js (Build + Start in einem Image). Root Directory des Dienstes: /, Dockerfile über railway.web.json.
+# next build wertet die API-Routen aus und braucht deshalb die Env schon zur Build-Zeit. Railway füllt
+# deklarierte ARGs automatisch aus den Service-Variablen. NEXT_PUBLIC_* wird dabei fest ins Bundle gebacken.
+FROM node:24-alpine
+
+WORKDIR /app
+
+ARG DATABASE_URL
+ARG NEXT_PUBLIC_PRIVY_APP_ID
+ARG NEXT_PUBLIC_PRIVY_CLIENT_ID
+ARG NEXT_PUBLIC_WS_URL
+ARG NEXT_PUBLIC_SOLANA_DEVNET_RPC_URL
+ARG NEXT_PUBLIC_CLUSTER
+ENV DATABASE_URL=$DATABASE_URL \
+    NEXT_PUBLIC_PRIVY_APP_ID=$NEXT_PUBLIC_PRIVY_APP_ID \
+    NEXT_PUBLIC_PRIVY_CLIENT_ID=$NEXT_PUBLIC_PRIVY_CLIENT_ID \
+    NEXT_PUBLIC_WS_URL=$NEXT_PUBLIC_WS_URL \
+    NEXT_PUBLIC_SOLANA_DEVNET_RPC_URL=$NEXT_PUBLIC_SOLANA_DEVNET_RPC_URL \
+    NEXT_PUBLIC_CLUSTER=$NEXT_PUBLIC_CLUSTER
+
+COPY package*.json ./
+COPY apps/engine/package.json apps/engine/
+COPY apps/web/package.json apps/web/
+COPY packages/domain/package.json packages/domain/
+COPY packages/db/package.json packages/db/
+
+RUN npm ci && npm cache clean --force
+
+COPY . .
+
+# ponytail: Single-Stage inkl. devDeps; Multi-Stage/standalone-Output erst, wenn die Image-Größe stört.
+RUN npm run build -w @cbm/web
+
+RUN addgroup -g 1001 -S nodejs && adduser -S nodejs -u 1001 && \
+    chown -R nodejs:nodejs /app/apps/web/.next
+USER nodejs
+
+# Railway setzt PORT (lokal bleibt 3200)
+CMD ["sh", "-c", "npx next start apps/web -p ${PORT:-3200}"]

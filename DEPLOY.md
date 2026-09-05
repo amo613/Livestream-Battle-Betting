@@ -134,14 +134,37 @@ Score-Änderung schreiben, 30 Tage aufbewahren) und bei Bedarf auf Railway-Postg
 
 ## Schritt 6 — Railway + Commit
 
-Engine braucht `SOLANA_PAYER_SECRET_KEY`/`_PUBKEY`, `SOLANA_DEVNET_RPC_URL`, `TEST_USDC_MINT`,
-`DATABASE_URL`, `EULER_API_KEY`; Web `TEST_USDC_MINT`, `SOLANA_DEVNET_RPC_URL_3` (eigener Key nur für Nutzer-Transaktionen), `NEXT_PUBLIC_SOLANA_DEVNET_RPC_URL`,
-`NEXT_PUBLIC_PRIVY_*`, `PRIVY_APP_SECRET`, `ARCJET_*`, `NEXT_PUBLIC_WS_URL`, `DATABASE_URL`.
-Nie zwei Keeper parallel (lokal + Railway): Ticks würden sich gegenseitig als veraltet abweisen.
+Projekt `confident-inspiration` (Workspace amo613), Repo `amo613/Livestream-Battle-Betting`, Branch `main`,
+zwei Dienste aus demselben Repo mit **Root Directory `/`** (npm-Workspace: Lockfile und `packages/*` liegen im
+Root, mit `/apps/<x>` scheitert `npm ci`). Config-as-code wie in Stock-Comparison:
+
+| Dienst | Dockerfile | Config-as-code | Domain | Healthcheck |
+|---|---|---|---|---|
+| `@cbm/engine` | `Dockerfile.engine` (tsx, kein Build) | `railway.engine.json` | `cbmengine-production.up.railway.app` | `/health` |
+| `@cbm/web` | `Dockerfile.web` (next build im Image) | `railway.web.json` | `cbmweb-production.up.railway.app` | `/` |
+
+Das Dockerfile wählt die Service-Variable `RAILWAY_DOCKERFILE_PATH`; Healthcheck und Restart-Policy kommen aus der
+`railway.<dienst>.json`, deren Pfad im Dashboard unter Settings → Config-as-code je Dienst eingetragen wird (nicht
+per CLI setzbar). Die Engine hört auf Railways `PORT`, lokal auf `ENGINE_PORT` (3210).
+
+Variablen (per `railway variable set --service <dienst>` aus `.env.local` gesetzt, 05.09.2026):
+- Engine: `DATABASE_URL`, `SOLANA_DEVNET_RPC_URL`, `SOLANA_DEVNET_RPC_URL_2`, `SOLANA_PAYER_SECRET_KEY`,
+  `SOLANA_PAYER_PUBKEY`, `TEST_USDC_MINT`, `KEEPER_MAX_OPEN`, `RAILWAY_DOCKERFILE_PATH`.
+- Web: `DATABASE_URL`, `SOLANA_DEVNET_RPC_URL_3` (nur Nutzer-Transaktionen), `NEXT_PUBLIC_SOLANA_DEVNET_RPC_URL`,
+  `NEXT_PUBLIC_CLUSTER`, `SOLANA_PAYER_SECRET_KEY`/`_PUBKEY` (Faucet), `TEST_USDC_MINT`, `NEXT_PUBLIC_PRIVY_APP_ID`,
+  `NEXT_PUBLIC_PRIVY_CLIENT_ID`, `PRIVY_APP_SECRET`, `ARCJET_KEY`, `ARCJET_ENV=production`,
+  `NEXT_PUBLIC_WS_URL=wss://cbmengine-production.up.railway.app`, `RAILWAY_DOCKERFILE_PATH`.
+  `NEXT_PUBLIC_*` und `DATABASE_URL` werden beim Build ins Image gebacken (ARGs im Dockerfile); nach einer Änderung
+  neu deployen.
+
+Danach im Privy-Dashboard `https://cbmweb-production.up.railway.app` zu den Allowed Origins hinzufügen.
+Deploy läuft automatisch bei jedem Push auf `main`; manuell `railway service redeploy --service <dienst>`.
+Logs: `railway logs --service <dienst>`. Nie zwei Keeper parallel (lokal + Railway): der zweite voidet dem
+ersten die Märkte nach dem Sweep. Lokale Engine aus, sobald Railway läuft.
 
 ```bash
-git add programs/ packages/domain/src/program/ tests/ scripts/bootstrap.ts apps/engine/src/keeper/ Anchor.toml Cargo.toml Cargo.lock DEPLOY.md
-git commit -m "feat(battle): …"       # nur nach Armins Freigabe
+git add -A && git commit -m "…"        # nur nach Armins Freigabe
+git push origin main                   # löst den Railway-Deploy aus
 ```
 
 ## Gotchas (aus Stock-Comparison, haben dort tatsächlich gebissen)

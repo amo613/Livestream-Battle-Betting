@@ -1,11 +1,11 @@
 // HTTP der Engine: nur das, was die Web-App braucht. WebSocket (ws.ts) auf demselben Server und
-// /api/battles/:id/history für den Chart-Backfill. Keine eigene Oberfläche (Entscheidung 05.09.2026).
+// /api/battles/:id/history für den Chart-Backfill, /health für den Railway-Healthcheck. Keine eigene Oberfläche.
 import { createServer, type ServerResponse } from "node:http";
 import { env } from "@cbm/domain/env";
 import type { MarketService } from "../market/service.ts";
 import { startRealtime } from "./ws.ts";
 
-export const PORT = env.ENGINE_PORT;
+export const PORT = env.PORT ?? env.ENGINE_PORT;
 
 function json(res: ServerResponse, obj: unknown, code = 200) {
   res.writeHead(code, { "Content-Type": "application/json; charset=utf-8", "Access-Control-Allow-Origin": "*" });
@@ -15,6 +15,7 @@ function json(res: ServerResponse, obj: unknown, code = 200) {
 export function startServer(service: MarketService) {
   const server = createServer((req, res) => {
     const parts = new URL(req.url || "/", "http://x").pathname.split("/").filter(Boolean);
+    if (parts[0] === "health") return json(res, { ok: true, battles: service.summaries().length, markets: service.markets().length });
     if (parts[0] === "api" && parts[1] === "battles" && parts[2] && parts[3] === "history") {
       const h = service.history(parts[2]);
       return h ? json(res, h) : json(res, { error: "not found" }, 404);

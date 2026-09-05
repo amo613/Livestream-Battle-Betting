@@ -37,6 +37,8 @@ const schema = z.object({
   ARCJET_KEY: z.string().optional(),
   ARCJET_ENV: z.string().optional(),
   ENGINE_PORT: z.coerce.number().default(3210),
+  /** Railway setzt PORT für den Dienst; lokal gilt ENGINE_PORT */
+  PORT: z.coerce.number().optional(),
   POLL_MS: z.coerce.number().default(2000),
 });
 

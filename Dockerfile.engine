@@ -1,0 +1,22 @@
+# Engine: Oracle (TikTok-Polling) → Market-Service → Keeper → WebSocket. tsx-Runtime, kein Build-Schritt.
+# Railway wählt dieses Dockerfile über railway.engine.json (Config-as-code). Root Directory des Dienstes: /
+FROM node:24-alpine
+
+WORKDIR /app
+
+# Workspace-Manifeste zuerst: npm ci braucht sie alle für den Lockfile-Abgleich
+COPY package*.json ./
+COPY apps/engine/package.json apps/engine/
+COPY apps/web/package.json apps/web/
+COPY packages/domain/package.json packages/domain/
+COPY packages/db/package.json packages/db/
+
+RUN npm ci && npm cache clean --force
+
+COPY . .
+
+RUN addgroup -g 1001 -S nodejs && adduser -S nodejs -u 1001
+USER nodejs
+
+# Railway setzt PORT; die Engine hört darauf (WebSocket + /api/battles/:id/history + /health)
+CMD ["npx", "tsx", "apps/engine/src/main.ts"]
