@@ -36,6 +36,11 @@ const schema = z.object({
   PRIVY_APP_SECRET: z.string().optional(),
   ARCJET_KEY: z.string().optional(),
   ARCJET_ENV: z.string().optional(),
+  /** Discovery-Relay (Feed über eine Wohnanschluss-IP, siehe DEPLOY.md „Feed-Relay“); leer = Feed direkt von TikTok */
+  TIKTOK_FEED_RELAY_URL: z.string().optional(),
+  /** Gemeinsamer Schlüssel zwischen Engine und Relay (Header x-relay-key) */
+  TIKTOK_RELAY_KEY: z.string().optional(),
+  RELAY_PORT: z.coerce.number().default(3220),
   ENGINE_PORT: z.coerce.number().default(3210),
   /** Railway setzt PORT für den Dienst; lokal gilt ENGINE_PORT */
   PORT: z.coerce.number().optional(),

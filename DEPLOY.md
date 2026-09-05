@@ -157,6 +157,22 @@ Variablen (per `railway variable set --service <dienst>` aus `.env.local` gesetz
   `NEXT_PUBLIC_*` und `DATABASE_URL` werden beim Build ins Image gebacken (ARGs im Dockerfile); nach einer Änderung
   neu deployen.
 
+### Feed-Relay (Discovery), seit 05.09.2026
+
+TikTok beantwortet den `feed`-Endpunkt (Discovery) nur von Wohnanschluss-IPs. Gemessen aus dem Railway-Container:
+EU West 403 leer, US East 200 mit leerem Body (alle paar Minuten eine Seite), Webshare-Datacenter-Proxy 403 (40/40),
+TikTool-signiert 200 leer. `room/info` und `battle/info` funktionieren aus Railway. Deshalb läuft nur die Discovery
+über einen Relay auf einem Gerät mit Wohnanschluss (Mac oder Raspberry Pi), die Engine auf Railway pollt alles andere selbst.
+
+- Relay: `npm run relay` (apps/engine/src/relay.ts, Port `RELAY_PORT` 3220, Schlüssel `TIKTOK_RELAY_KEY`). Antwortet nur
+  auf `/feed?region=…` mit gültigem Header `x-relay-key` und reicht TikToks Antwort unverändert durch.
+- Cloudflare-Tunnel davor (Konto Armin, Tunnel `TIKTOK-BATTLE`): `sudo cloudflared service install <token>` auf dem Mac,
+  im Dashboard Public Hostname → `http://localhost:3220`. Für Tests reicht `cloudflared tunnel --url http://localhost:3220`
+  (zufällige trycloudflare-Adresse, wechselt bei jedem Start).
+- Engine (Railway): `TIKTOK_FEED_RELAY_URL=https://<hostname>` und dieselbe `TIKTOK_RELAY_KEY`. Ohne die Variable fragt die
+  Engine TikTok direkt (lokaler Betrieb).
+- Fällt der Relay aus, laufen erkannte Battles weiter, neue werden nicht gefunden; `scan_done` zeigt `roomsSeen 0`.
+
 Danach im Privy-Dashboard `https://cbmweb-production.up.railway.app` zu den Allowed Origins hinzufügen.
 Deploy läuft automatisch bei jedem Push auf `main`; manuell `railway service redeploy --service <dienst>`.
 Logs: `railway logs --service <dienst>`. Nie zwei Keeper parallel (lokal + Railway): der zweite voidet dem

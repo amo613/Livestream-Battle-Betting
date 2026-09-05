@@ -1,5 +1,6 @@
 // Adapter TikTok (Quelle "selfmade-poll"): unsignierte GETs gegen webcast.tiktok.com und www.tiktok.com.
 // Einzige Datei, die TikTok-URLs kennt.
+import { env } from "@cbm/domain/env";
 import * as metrics from "../oracle/metrics.ts";
 
 export const UA =
@@ -56,13 +57,15 @@ export interface FetchResult<T> {
 }
 
 // Unsignierter GET gegen TikTok. Kein Cookie, kein msToken, kein X-Bogus/X-Gnarly.
-export async function getJson<T = unknown>(endpoint: string, url: string, timeoutMs = 10000): Promise<FetchResult<T>> {
+export const TIKTOK_HEADERS = { "User-Agent": UA, Referer: "https://www.tiktok.com/", Accept: "application/json, text/plain, */*" };
+
+export async function getJson<T = unknown>(endpoint: string, url: string, timeoutMs = 10000, headers: Record<string, string> = TIKTOK_HEADERS): Promise<FetchResult<T>> {
   const t0 = performance.now();
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), timeoutMs);
   try {
     const res = await fetch(url, {
-      headers: { "User-Agent": UA, Referer: "https://www.tiktok.com/", Accept: "application/json, text/plain, */*" },
+      headers,
       signal: ctrl.signal,
     });
     const text = await res.text();
@@ -112,9 +115,18 @@ export interface FeedRoom {
   stream_url?: any;
 }
 
+export const feedUrl = (region: string, maxTime = 0, channelId = 86, reqFrom = "pc_web_suggested_host") =>
+  `${WEBCAST}/feed/?${BASE}&channel_id=${channelId}&req_from=${reqFrom}&region=${region}&max_time=${maxTime}`;
+
+/**
+ * Discovery. TikTok beantwortet den Feed nur von Wohnanschluss-IPs (Rechenzentren: 403 oder leerer Body, gemessen
+ * 05.09.2026 auf Railway EU/US und Webshare-Datacenter). Ist TIKTOK_FEED_RELAY_URL gesetzt, fragt die Engine den
+ * Feed-Relay (relay.ts auf einem Gerät mit Wohnanschluss), der dieselbe TikTok-Antwort unverändert durchreicht.
+ */
 export async function feed(region: string, maxTime = 0, channelId = 86, reqFrom = "pc_web_suggested_host") {
-  const url = `${WEBCAST}/feed/?${BASE}&channel_id=${channelId}&req_from=${reqFrom}&region=${region}&max_time=${maxTime}`;
-  const r = await getJson<any>("feed", url);
+  const r = env.TIKTOK_FEED_RELAY_URL
+    ? await getJson<any>("feed", `${env.TIKTOK_FEED_RELAY_URL.replace(/\/$/, "")}/feed?region=${region}&max_time=${maxTime}&channel_id=${channelId}&req_from=${reqFrom}`, 15000, { "x-relay-key": env.TIKTOK_RELAY_KEY ?? "" })
+    : await getJson<any>("feed", feedUrl(region, maxTime, channelId, reqFrom));
   const rooms: FeedRoom[] = r.ok
     ? (r.data.data || []).filter((it: any) => it.type === 1 && it.data && typeof it.data === "object").map((it: any) => it.data)
     : [];

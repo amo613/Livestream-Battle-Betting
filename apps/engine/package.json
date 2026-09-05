@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "tsx watch src/main.ts",
     "start": "tsx src/main.ts",
+    "relay": "tsx src/relay.ts",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {

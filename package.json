@@ -17,6 +17,7 @@
     "db:generate": "drizzle-kit generate",
     "db:migrate": "drizzle-kit migrate",
     "engine": "npm run start -w @cbm/engine",
+    "relay": "npm run relay -w @cbm/engine",
     "web": "npm run dev -w @cbm/web"
   },
   "devDependencies": {
