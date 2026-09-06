@@ -8,6 +8,7 @@ import { Num } from '../../components/num.tsx';
 import { battleTauS, countdownTone, fmtCents, fmtClock, fmtCompact, fmtE6, fmtInt } from '../../lib/fmt.ts';
 import { useLive } from '../../lib/live-store.tsx';
 import { Avatar } from '../battle/avatar.tsx';
+import { settledLabel, splitFeed } from './settled.ts';
 import { Sparkline } from './sparkline.tsx';
 import styles from './feed.module.css';
 
@@ -20,7 +21,6 @@ const useNow = (ms: number) => {
   return now;
 };
 
-const STATUS_LABEL: Record<BattleSummary['status'], string> = { running: 'Live', ended: 'Ended', resolved: 'Resolved', void: 'Void' };
 
 const clockClass = (tauS: number) => {
   const tone = countdownTone(tauS);
@@ -34,7 +34,7 @@ const Row = memo(function Row({ b, m, now }: { b: BattleSummary; m: MarketState 
   const pA = m?.priceABps ?? null;
   const tau = battleTauS(b, now);
   const running = b.status === 'running';
-  const status = m?.status === 'suspended' ? 'Paused' : STATUS_LABEL[b.status];
+  const status = running ? (m?.status === 'suspended' ? 'Paused' : 'Live') : settledLabel(b);
   return (
     <Link href={`/b/${b.battleId}`} className={styles.row}>
       <span className={styles.status}>
@@ -78,9 +78,10 @@ const Row = memo(function Row({ b, m, now }: { b: BattleSummary; m: MarketState 
 });
 
 export function Feed() {
-  const { battles, markets, status } = useLive();
+  const { battles, markets, status, settled: remembered } = useLive();
   const now = useNow(1000);
-  const list = Object.values(battles).sort((x, y) => y.viewers - x.viewers);
+  const { live, settled } = splitFeed(Object.values(battles), remembered, now);
+  const list = live.sort((x, y) => y.viewers - x.viewers);
   const open = Object.values(markets).filter((m) => m.status === 'open' || m.status === 'suspended');
   const atStake = open.reduce((s, m) => s + BigInt(m.collateralIn), 0n);
   const noMarket = list.filter((b) => b.status === 'running' && !markets[b.battleId]).length;
@@ -134,6 +135,16 @@ export function Feed() {
             </div>
           ) : (
             list.map((b) => <Row key={b.battleId} b={b} m={markets[b.battleId] ?? null} now={now} />)
+          )}
+          {settled.length > 0 && (
+            <details className={styles.settled}>
+              <summary className={styles.settledHead}>
+                Settled · {settled.length} · winners paid, voids refunded at cost, gone after 2 min
+              </summary>
+              {settled.map((b) => (
+                <Row key={b.battleId} b={b} m={markets[b.battleId] ?? null} now={now} />
+              ))}
+            </details>
           )}
           {list.length > 0 && (
             <div className={styles.foot}>

@@ -3,6 +3,7 @@
 // Ein WebSocket pro Tab (im Root-Layout gemountet); Seiten lesen per Hook.
 import { createContext, useContext, useEffect, useMemo, useSyncExternalStore, type ReactNode } from 'react';
 import type { BattleSummary, MarketState, WsMessage } from '@cbm/domain/types';
+import { SETTLED_TTL_MS, type SettledEntry } from '../features/feed/settled.ts';
 import { connectWs, WS_URL, type WsStatus } from './ws-client.ts';
 
 export interface LiveState {
@@ -11,9 +12,11 @@ export interface LiveState {
   status: WsStatus;
   /** Zeitpunkt der letzten Nachricht (ms), 0 ohne Verbindung */
   lastMessageAt: number;
+  /** aus dem Snapshot entfernte Battles, noch SETTLED_TTL_MS für den Settled-Block sichtbar */
+  settled: SettledEntry[];
 }
 
-const EMPTY: LiveState = { battles: {}, markets: {}, status: 'connecting', lastMessageAt: 0 };
+const EMPTY: LiveState = { battles: {}, markets: {}, status: 'connecting', lastMessageAt: 0, settled: [] };
 const HISTORY_MAX = 400;
 
 /** Die Engine schickt je Tick nur den letzten Verlaufspunkt; volle Verläufe kommen mit dem Snapshot oder per /history. */
@@ -64,9 +67,12 @@ export const createLiveStore = (initial: LiveState = EMPTY) => {
         case 'removed': {
           const battles = { ...state.battles };
           const markets = { ...state.markets };
+          const gone = battles[msg.battleId];
           delete battles[msg.battleId];
           delete markets[msg.battleId];
-          set({ ...state, lastMessageAt: t, battles, markets });
+          const settled = state.settled.filter((e) => e.battle.battleId !== msg.battleId && t - e.since < SETTLED_TTL_MS);
+          if (gone) settled.push({ battle: gone, since: t });
+          set({ ...state, lastMessageAt: t, battles, markets, settled });
           break;
         }
       }
