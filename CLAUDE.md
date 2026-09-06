@@ -90,9 +90,10 @@ der minimale Code, der funktioniert.
   void, das Ergebnis kommt als `{kind: resolved | voided}` zurück) und voidet beim Start sowie alle 2 min
   verwaiste Märkte (on-chain offen, hier unbekannt UND laut Chain-Zeit seit 2 min vorbei). Nie zwei Keeper
   parallel laufen lassen.
-- Programm-Stand Slot 493472620: Vault führt `open_exposure_usd` (NAV = owned − open_exposure), Position
+- Programm-Stand Slot 494014351 (06.09.2026): Vault führt `open_exposure_usd` (NAV = owned − open_exposure), Position
   trägt `rent_payer` (Rent geht beim Claim-Crank an den Session-Key zurück), Sell prüft den Hausdeckel,
-  Resolve prüft Winner gegen Scores, Handel schließt per Uhr bei τ < 8 s.
+  Resolve prüft Winner gegen Scores, Handel schließt per Uhr bei τ < 8 s. Die Sprung-Pause (Δlead > 25 %) ist
+  komplett raus, in Engine, Domain und Programm; `post_tick` pausiert nur noch bei τ < 8 s.
 - Read-Model: `trades` schreibt, wer sendet (Web-Route, Keeper-Crank), Positionen kommen von der Chain,
   `ticks`/`events` werden nach 30 Tagen gelöscht. Faucet-Grants werden unter Nutzer-Sperre reserviert.
   Realisierter Gewinn (Portfolio, Navi, Leaderboard) folgt EINER Regel in `domain/rules/realized.ts`: ein Markt

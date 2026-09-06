@@ -434,13 +434,13 @@ describe('Handel gegen Tick 1 (Gebührenrampe, Verkauf, Session-Key)', () => {
 });
 
 describe('Pausen', () => {
-  it('τ < 8 s ⇒ Suspended, kein Handel; Score-Sprung ⇒ Suspended; normaler Tick ⇒ Open', async () => {
+  it('τ < 8 s ⇒ Suspended, kein Handel; Score-Sprung pausiert NICHT mehr; normaler Tick ⇒ Open', async () => {
     (await tick(BATTLE, { scoreA: 9_000n, scoreB: 4_500n, tauS: 7, pModelBps: 9_500, tickId: 2n }))();
     expect(marketAcc().status).toBe(MARKET_STATUS.SUSPENDED);
     h.expectError('MarketNotOpen', await buy(t2, SIDE.A, 10n * USD, 2n));
-    // Sprung: lead 4.500 → 12.000 bei total 18.000: Δ 7.500 > 4.500
+    // Sprung: lead 4.500 → 12.000 bei total 18.000 (Δ 7.500 > 25 %): seit 06.09.2026 bleibt der Markt offen
     (await tick(BATTLE, { scoreA: 15_000n, scoreB: 3_000n, tauS: 60, pModelBps: 9_800, tickId: 3n }))();
-    expect(marketAcc().status).toBe(MARKET_STATUS.SUSPENDED);
+    expect(marketAcc().status).toBe(MARKET_STATUS.OPEN);
     (await tick(BATTLE, { scoreA: 15_100n, scoreB: 3_050n, tauS: 58, pModelBps: 9_800, tickId: 4n }))();
     expect(marketAcc().status).toBe(MARKET_STATUS.OPEN);
     // in den letzten 15 s zählt nur das Modell: Pool-Preis == Modell (±1)

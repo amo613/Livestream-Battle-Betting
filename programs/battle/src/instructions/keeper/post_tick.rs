@@ -5,7 +5,7 @@ use crate::constants::*;
 use crate::errors::BattleError;
 use crate::events::TickPosted;
 use crate::state::{Config, Market, TickPayload};
-use crate::utils::curve::{apply_tick, is_score_jump};
+use crate::utils::curve::apply_tick;
 
 #[derive(Accounts)]
 pub struct PostTick<'info> {
@@ -23,10 +23,6 @@ pub(crate) fn handler(ctx: Context<PostTick>, t: TickPayload) -> Result<()> {
     require!((P_MIN_BPS as u16..=P_MAX_BPS as u16).contains(&t.p_model_bps), BattleError::InvalidParam);
     require!(t.tau_s <= m.duration_s, BattleError::InvalidParam);
 
-    // Erster Tick mit echten Scores ist kein „Sprung“ (vorher stand 0:0).
-    let first = m.score_a == 0 && m.score_b == 0;
-    let jump = !first && is_score_jump(m.score_a, m.score_b, t.score_a, t.score_b);
-
     let (l, _p_target, r_a, r_b) = apply_tick(m.l0, t.tau_s, m.duration_s, t.p_model_bps, m.r_a, m.r_b)?;
     m.l = l;
     m.r_a = r_a;
@@ -37,7 +33,10 @@ pub(crate) fn handler(ctx: Context<PostTick>, t: TickPayload) -> Result<()> {
     m.tau_s = t.tau_s;
     m.score_a = t.score_a;
     m.score_b = t.score_b;
-    m.status = if t.tau_s < SUSPEND_TAU_S || jump { MARKET_SUSPENDED } else { MARKET_OPEN };
+    // Nur die Uhr pausiert (τ < 8 s). Die frühere Sprung-Pause (Δlead > 25 % des Gesamtscores) ist seit 06.09.2026
+    // raus: der Tick trägt den neuen Preis selbst, Trades gegen den alten Tick weist TickNotNewer/StaleTick ab,
+    // und Geschenk-Schübe am Battle-Ende machten den Markt sonst genau dann unhandelbar, wenn gehandelt wird.
+    m.status = if t.tau_s < SUSPEND_TAU_S { MARKET_SUSPENDED } else { MARKET_OPEN };
 
     emit!(TickPosted {
         market: m.key(),

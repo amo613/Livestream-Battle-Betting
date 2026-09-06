@@ -107,18 +107,6 @@ pub fn apply_tick(l0: u64, tau_s: u32, t_s: u32, p_model_bps: u16, r_a: u128, r_
     Ok((l, p_target as u16, na, nb))
 }
 
-/// Score-Sprung > 25 % des Gesamtscores in einem Tick.
-pub fn is_score_jump(prev_a: u64, prev_b: u64, a: u64, b: u64) -> bool {
-    let total = a as u128 + b as u128;
-    if total == 0 {
-        return false;
-    }
-    let lead_before = prev_a as i128 - prev_b as i128;
-    let lead_after = a as i128 - b as i128;
-    let jump = (lead_after - lead_before).unsigned_abs();
-    jump * BPS > total * SCORE_JUMP_BPS
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -221,13 +209,5 @@ mod tests {
         assert!((8_413..=8_415).contains(&p));
         assert!(ra * rb >= (l as u128) * (l as u128));
         assert_eq!(apply_tick(L, 10, 301, 9_000, na, nb).unwrap().1, 9_000);
-    }
-
-    #[test]
-    fn score_jump_threshold() {
-        assert!(!is_score_jump(100, 100, 100, 100));
-        assert!(is_score_jump(100, 100, 170, 100));
-        assert!(!is_score_jump(100, 100, 160, 100));
-        assert!(!is_score_jump(0, 0, 0, 0));
     }
 }

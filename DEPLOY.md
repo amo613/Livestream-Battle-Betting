@@ -9,6 +9,8 @@
 > Upgrade 05.09.2026 (Review-Fixes: `open_exposure_usd` im Vault, `rent_payer` in Position, Sell-Exposure-Guard,
 > Resolve-Konsistenz, Handelsschluss per Uhr): Slot 493472620, 611 472 B. Layouts: Position 161 B, Market 273 B,
 > LpVault unverändert 225 B (Padding 40 → 32). Es gab vor dem Upgrade 0 Position-Accounts, daher keine Migration.
+> Upgrade 06.09.2026 (Sprung-Pause aus `post_tick` entfernt, nur die Uhr pausiert): Slot 494014351, 610 736 B, Deploy über
+> Key 4, kein Layout geändert.
 
 ## Programm & Authority
 

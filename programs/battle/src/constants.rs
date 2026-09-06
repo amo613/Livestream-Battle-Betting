@@ -28,8 +28,6 @@ pub const W0_BPS: u128 = 5_000;
 pub const P_MIN_BPS: u128 = 100;
 pub const P_MAX_BPS: u128 = 9_900;
 pub const L_FLOOR_DIV: u128 = 10;
-/// Score-Sprung > 25 % des Gesamtscores in einem Tick ⇒ Pause.
-pub const SCORE_JUMP_BPS: u128 = 2_500;
 pub const MAX_DURATION_S: u32 = 3_600;
 pub const MAX_SESSION_SECONDS: i64 = 7 * 24 * 3_600;
 
