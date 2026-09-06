@@ -49,6 +49,10 @@ const schema = z.object({
   /** Gemeinsamer Schlüssel zwischen Engine und Relay (Header x-relay-key) */
   TIKTOK_RELAY_KEY: z.string().optional(),
   RELAY_PORT: z.coerce.number().default(3220),
+  /** Ops-Bot (Telegram) auf der Engine; ohne Token aus. Chat-ID begrenzt Alerts und Befehle auf einen Chat. */
+  TELEGRAM_BOT_TOKEN: z.string().optional(),
+  TELEGRAM_CHAT_ID: z.string().optional(),
+  RAILWAY_ENVIRONMENT_NAME: z.string().optional(),
   ENGINE_PORT: z.coerce.number().default(3210),
   /** Railway setzt PORT für den Dienst; lokal gilt ENGINE_PORT */
   PORT: z.coerce.number().optional(),

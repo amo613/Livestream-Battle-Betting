@@ -223,7 +223,10 @@ export class SolanaKeeper implements Keeper {
       try {
         return await lane.connection.sendRawTransaction(tx.serialize(), { skipPreflight: true, maxRetries: 1 });
       } catch (e) {
-        if (firstLine(e).includes("429")) lane.sem.pause(RATE_LIMIT_PAUSE_MS);
+        if (firstLine(e).includes("429")) {
+          metrics.inc("rpc_429");
+          lane.sem.pause(RATE_LIMIT_PAUSE_MS);
+        }
         throw e;
       }
     });

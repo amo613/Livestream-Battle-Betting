@@ -296,5 +296,44 @@ Für mehr Märkte: bezahlter Helius-Plan.
     Residential (~8 $/Monat) als Proxy nur für `feed()`, gemessen 8/8 Regionen aus Railway. Reserve: Feed-Relay auf einem Gerät zu
     Hause hinter einem Cloudflare-Tunnel (`npm run relay:up`). Offen bleibt die Domain fürs Web (IONOS `ttbattle.de`, 1 € im ersten Jahr).
 
-## 12. Quellen (Details in den Recherche-Notizen vom 2026-09-03/04)
+## 12. Nächste Schritte (Stand 06.09.2026, mit Armin besprochen)
+
+Basis läuft: Programm (Slot 494014351), Engine und Web auf Railway, Discovery über Residential-Proxy, 28 Märkte, Settled-Block.
+Reihenfolge und Entscheidungen:
+
+1. **Ops-Bot (Telegram, nur Armin).** Token auf der Railway-Engine (`TELEGRAM_BOT_TOKEN`), Chat-ID nach `/start` als
+   `TELEGRAM_CHAT_ID`. Long-Polling aus der Engine, kein Webhook. Befehle `/health`, `/markets`, `/keeper`. Alerts mit Schwelle
+   und Entwarnung: `roomsSeen` 3 Scans in Folge 0, > 20 × 429 in 5 min, kein Tick 2 min bei offenen Märkten, Proxy 403 oder
+   Kontingent, Engine-Neustart. Nutzer sehen davon nichts; der spätere Nutzer-Bot (Punkt 6) ist ein zweiter Bot mit demselben
+   Sende-Modul.
+2. **Creator-Datenbank.** Schlüssel ist die TikTok-User-ID (int64, stabil bei Handle-Wechsel), wie schon in `creators`.
+   Profil aus `api-live/user/room` (Handle, Name, Avatar in drei Größen, Follower, Bio, verifiziert, live-Status, Room-ID;
+   unsigniert, funktioniert aus Railway ohne Proxy, 9 KB), höchstens einmal am Tag erneuert; neue Spalten `sec_uid`,
+   `avatar_large`, `followers`, `bio`, `profile_seen_ms`. Bilanz aus unseren Battles: Siege, Niederlagen, Quote, Elo und Rang,
+   Ø-Score, Ø-Zuschauer, Serie, letzte 20 Battles mit Gegner und Ergebnis. Seite `/c/<handle>` inkl. eigenem P&L auf den
+   Creator und „läuft gerade“. Suchfeld in der Navigationsleiste (freier Platz rechts neben Account): Teilstring über
+   `creators`, exakter unbekannter Handle wird bei TikTok nachgeschlagen und angelegt. Freitext über ganz TikTok gibt es
+   unsigniert nicht (getestet, auch TikTool-signiert leer); falls je gewünscht: Apify TikTok Scraper, ~2 Cent je Suche mit
+   10 Profilen, Treffer werden in `creators` gecacht, pro Nutzer gedeckelt. Creator-Rangliste (Elo, Siege, Zuschauer) als
+   eigene Ansicht.
+3. **Portfolio:** Position mit ausstehender Auszahlung als „awaiting payout“ statt „open“; Claim-Button erst, wenn der Crank
+   nach 2 Minuten nicht durch ist.
+4. **Wochen-Leaderboard** mit Reset und Serien-Anzeige; **Gewinn-Karte** zum Teilen nach der Auszahlung.
+5. **Favoriten (später, nach 1 bis 4).** Stern auf der Creator-Seite, Tabelle `favorites (privy_user, creator_id)`, Favoriten
+   oben im Feed. Engine prüft Favoriten alle 30 s über `api-live/user/room` (kein Helius-CU, keine DB-Schreibzugriffe pro
+   Poll; TikTok bietet keine Webhooks) und nimmt Rooms, die live und im Battle sind, in den Tracker auf.
+6. **Telegram-Nutzer-Bot (später):** „Konto mit Telegram verbinden“ im Profil, Nachricht, wenn ein Favorit battelt.
+   Ersetzt Browser-Push.
+7. **Neue Märkte (später):** Spread und Über/Unter auf dasselbe Battle (Programm-Upgrade, Phase-2-Pfad §3.6), danach Kombis.
+   Neue Kategorien (Bigo Live PK u. a.) werden erst besprochen, wenn die Basis mit Nutzern läuft; Kriterium: öffentliche
+   Echtzeitdaten ohne Vertrag, Ergebnis in Minuten, viele Ereignisse pro Stunde, sichtbarer Live-Score.
+8. **Separat zu klären:** Battles-Zeilen in der DB mit `start_ms = 0` und `duration_s = 0`, obwohl die Engine die Werte hatte;
+   Ursache erst verstehen, dann fixen (betrifft heute nur `calibrate.ts`).
+
+Entschieden: Alchemy nicht einsetzen (kein `getProgramAccounts`, 30 Mio CU/Monat reichen nur für Tage an Ticks). Arcjet bleibt
+(Free-Plan); Rate-Limits sind in-app nachbaubar, `shield` wird nicht nachgebaut. Neon bleibt, solange Compute und Transfer im
+Rahmen sind. Sybil-Regeln fürs Leaderboard erst, wenn es Preise gibt. Vor Echtgeld: Keeper-Key (`SOLANA_PAYER_SECRET_KEY`,
+zugleich Upgrade-Authority) trennen und in einen Signer-Dienst (Turnkey oder Privy Server Wallets), Authority offline.
+
+## 13. Quellen (Details in den Recherche-Notizen vom 2026-09-03/04)
 Paradigm pm-AMM (2024) und Moallemi et al. (arXiv 2607.17428, 2026); Stern (JASA 1994); Azuro-vAMM- und Cash-out-Doku; Betfair In-Play-Verzögerung; Solana-Fees/Compute-Doku; Anchor-1.0-Notizen; Phantom-Connect-Doku; Kora (Solana Foundation); Helius Commitment Levels; GGL zu Polymarket (2025); Taylor Wessing (2026); Liveline-Repo; Design-Referenzen (Linear, Vercel Geist, Stripe, Polymarket, Kalshi, Hyperliquid, Robinhood, Twitch „Beyond Purple“, Flashscore, Sofascore); KI-Slop-Merkmale (Developers Digest 2026-04, Solo Design 2026-06, 925 Studios 2026-03).

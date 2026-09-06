@@ -8,6 +8,7 @@ import { NoopKeeper } from "./keeper/noop.ts";
 import { SolanaKeeper } from "./keeper/solana.ts";
 import { startMarketService } from "./market/service.ts";
 import { startServer, PORT } from "./realtime/server.ts";
+import { startOps } from "./ops/index.ts";
 import { MARKET_L0_E6 } from "@cbm/domain/program/constants";
 
 /** Ticks und Events wachsen unbegrenzt (≈1 Mio Zeilen/Tag): 30 Tage behalten (PLAN §8), täglich prüfen. */
@@ -21,6 +22,7 @@ logEvent("engine_start", { regions: REGIONS.length, pages: PAGES, maxTracked: MA
 const keeper = process.env.KEEPER === "noop" || !process.env.SOLANA_PAYER_SECRET_KEY || !process.env.TEST_USDC_MINT ? new NoopKeeper() : new SolanaKeeper();
 const service = startMarketService({ keeper, db: dbAdapter, l0: L0 });
 const stopServer = startServer(service);
+const stopOps = startOps(service);
 const stopScanner = startScanner();
 const prune = () => void dbAdapter.prune(Date.now() - RETENTION_MS);
 prune();
@@ -32,6 +34,7 @@ async function shutdown(sig: string) {
   stopAll();
   service.stop();
   stopServer();
+  stopOps();
   clearInterval(pruneTimer);
   logEvent("engine_stop", { signal: sig, metrics: metrics.snapshot() });
   await dbAdapter.close().catch(() => {});

@@ -1,0 +1,83 @@
+// Alert-Regeln des Ops-Bots als reine Funktion über Minuten-Proben: jede Regel hat einen Zustand (aktiv/inaktiv),
+// eine Nachricht beim Eintreten und eine bei Entwarnung. Kein Spam: solange aktiv, keine Wiederholung.
+
+/** Eine Probe pro Minute, aus scanState, metrics und dem Market-Service zusammengestellt (ops/index.ts). */
+export interface OpsSample {
+  t: number;
+  scanRuns: number;
+  roomsSeen: number;
+  /** kumulative Zähler seit Engine-Start */
+  rpc429: number;
+  ticksSent: number;
+  openMarkets: number;
+  /** Feed-Endpunkt der letzten 5 Minuten */
+  feedRequests5m: number;
+  feedErrors5m: number;
+  feedLastError: string | null;
+}
+
+export type AlertKey = "discovery" | "rpc429" | "ticks" | "feed";
+
+export interface AlertState {
+  active: Record<AlertKey, boolean>;
+  /** letzte Proben, neueste zuletzt */
+  samples: OpsSample[];
+}
+
+export const emptyAlertState = (): AlertState => ({ active: { discovery: false, rpc429: false, ticks: false, feed: false }, samples: [] });
+
+const KEEP = 6;
+export const DISCOVERY_ZERO_SCANS = 3;
+export const RPC429_PER_5MIN = 20;
+export const TICKS_SILENT_MIN = 2;
+export const FEED_ERROR_RATE = 0.5;
+
+const fmt = (n: number) => n.toLocaleString("en-US");
+
+/** Neue Probe einarbeiten; liefert den neuen Zustand und die zu sendenden Nachrichten. */
+export const evaluate = (state: AlertState, sample: OpsSample): { state: AlertState; messages: string[] } => {
+  const samples = [...state.samples, sample].slice(-KEEP);
+  const active = { ...state.active };
+  const messages: string[] = [];
+  const flip = (key: AlertKey, on: boolean, onText: string, offText: string) => {
+    if (on && !active[key]) messages.push(`🔴 ${onText}`);
+    if (!on && active[key]) messages.push(`🟢 ${offText}`);
+    active[key] = on;
+  };
+
+  // Discovery: die letzten N Proben hatten jeweils einen neuen Scan und 0 Rooms
+  const last = samples.slice(-(DISCOVERY_ZERO_SCANS + 1));
+  const zeroScans =
+    last.length === DISCOVERY_ZERO_SCANS + 1 &&
+    last.slice(1).every((s, i) => s.scanRuns > last[i]!.scanRuns && s.roomsSeen === 0);
+  flip("discovery", zeroScans, `Discovery: ${DISCOVERY_ZERO_SCANS} scans in a row with 0 rooms. Proxy or TikTok feed is down.`, `Discovery back: ${fmt(sample.roomsSeen)} rooms in the last scan.`);
+
+  // 429: Zuwachs über die letzten 5 Proben
+  const five = samples.slice(-6);
+  const d429 = five.length >= 2 ? five[five.length - 1]!.rpc429 - five[0]!.rpc429 : 0;
+  flip("rpc429", d429 > RPC429_PER_5MIN, `Keeper: ${fmt(d429)} × 429 from Helius in 5 min (limit ${RPC429_PER_5MIN}). Ticks are being dropped.`, `Keeper: 429 rate back to normal (${fmt(d429)} in 5 min).`);
+
+  // Ticks: offene Märkte, aber seit N Minuten kein gesendeter Tick
+  const win = samples.slice(-(TICKS_SILENT_MIN + 1));
+  const silent =
+    sample.openMarkets > 0 &&
+    win.length === TICKS_SILENT_MIN + 1 &&
+    win[win.length - 1]!.ticksSent === win[0]!.ticksSent;
+  flip("ticks", silent, `Keeper: ${sample.openMarkets} open markets but no tick sent for ${TICKS_SILENT_MIN} min.`, `Keeper: ticks flowing again.`);
+
+  // Feed/Proxy: hohe Fehlerquote am Feed-Endpunkt
+  const feedBad = sample.feedRequests5m >= 5 && sample.feedErrors5m / sample.feedRequests5m >= FEED_ERROR_RATE;
+  flip("feed", feedBad, `Feed: ${sample.feedErrors5m}/${sample.feedRequests5m} requests failed in 5 min (${sample.feedLastError ?? "unknown"}). Check the Webshare proxy.`, `Feed: errors cleared.`);
+
+  return { state: { active, samples }, messages };
+};
+
+export const healthText = (s: OpsSample, battles: number, uptimeS: number, activeAlerts: AlertKey[]): string =>
+  [
+    `Engine up ${Math.floor(uptimeS / 3600)}h ${Math.floor((uptimeS % 3600) / 60)}m`,
+    `Battles ${battles} · open markets ${s.openMarkets}`,
+    `Last scan: ${fmt(s.roomsSeen)} rooms (${s.scanRuns} scans)`,
+    `Ticks sent ${fmt(s.ticksSent)} · 429 total ${fmt(s.rpc429)}`,
+    `Feed 5 min: ${s.feedRequests5m} requests, ${s.feedErrors5m} errors${s.feedLastError ? ` (${s.feedLastError})` : ""}`,
+    activeAlerts.length ? `Active alerts: ${activeAlerts.join(", ")}` : "No active alerts",
+  ].join("\n");
