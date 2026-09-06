@@ -18,6 +18,8 @@
     "db:migrate": "drizzle-kit migrate",
     "engine": "npm run start -w @cbm/engine",
     "relay": "npm run relay -w @cbm/engine",
+    "relay:up": "scripts/relay-up.sh",
+    "relay:down": "scripts/relay-down.sh",
     "web": "npm run dev -w @cbm/web"
   },
   "devDependencies": {

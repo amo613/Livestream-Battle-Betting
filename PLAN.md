@@ -292,6 +292,9 @@ Für mehr Märkte: bezahlter Helius-Plan.
 8. **Monitoring.** Oracle-Gesundheit (Tracker-Anzahl, Fehlerraten, Ergebnis-Erfassungsquote) braucht einen Alert, nicht nur eine UI. Recorder-Metriken wiederverwenden.
 9. **Battle-Varianten.** Team-Battles und 1-gegen-N sind ~23 % dessen, was wir sehen. Jetzt ausgeschlossen; später ein eigener Market-Typ.
 10. **Zeitzone der Nachfrage.** Battles haben je Region Spitzenzeiten; die Regionsliste des Scanners sollte dem Traffic folgen, nicht fix sein.
+11. **Discovery-Hosting (entschieden 06.09.2026).** TikTok beantwortet den Feed nur von Wohnanschluss-IPs. Betrieb: Webshare Static
+    Residential (~8 $/Monat) als Proxy nur für `feed()`, gemessen 8/8 Regionen aus Railway. Reserve: Feed-Relay auf einem Gerät zu
+    Hause hinter einem Cloudflare-Tunnel (`npm run relay:up`). Offen bleibt die Domain fürs Web (IONOS `ttbattle.de`, 1 € im ersten Jahr).
 
 ## 12. Quellen (Details in den Recherche-Notizen vom 2026-09-03/04)
 Paradigm pm-AMM (2024) und Moallemi et al. (arXiv 2607.17428, 2026); Stern (JASA 1994); Azuro-vAMM- und Cash-out-Doku; Betfair In-Play-Verzögerung; Solana-Fees/Compute-Doku; Anchor-1.0-Notizen; Phantom-Connect-Doku; Kora (Solana Foundation); Helius Commitment Levels; GGL zu Polymarket (2025); Taylor Wessing (2026); Liveline-Repo; Design-Referenzen (Linear, Vercel Geist, Stripe, Polymarket, Kalshi, Hyperliquid, Robinhood, Twitch „Beyond Purple“, Flashscore, Sofascore); KI-Slop-Merkmale (Developers Digest 2026-04, Solo Design 2026-06, 925 Studios 2026-03).

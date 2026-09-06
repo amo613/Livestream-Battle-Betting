@@ -36,6 +36,8 @@ const schema = z.object({
   PRIVY_APP_SECRET: z.string().optional(),
   ARCJET_KEY: z.string().optional(),
   ARCJET_ENV: z.string().optional(),
+  /** Discovery über einen Residential-Proxy (http://user:pass@host:port), nur für den Feed; hat Vorrang vor dem Relay */
+  TIKTOK_FEED_PROXY_URL: z.string().optional(),
   /** Discovery-Relay (Feed über eine Wohnanschluss-IP, siehe DEPLOY.md „Feed-Relay“); leer = Feed direkt von TikTok */
   TIKTOK_FEED_RELAY_URL: z.string().optional(),
   /** Gemeinsamer Schlüssel zwischen Engine und Relay (Header x-relay-key) */

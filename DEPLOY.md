@@ -157,13 +157,24 @@ Variablen (per `railway variable set --service <dienst>` aus `.env.local` gesetz
   `NEXT_PUBLIC_*` und `DATABASE_URL` werden beim Build ins Image gebacken (ARGs im Dockerfile); nach einer Änderung
   neu deployen.
 
-### Feed-Relay (Discovery), seit 05.09.2026
+### Discovery-Proxy und Feed-Relay, seit 05.09.2026
+
+**Betrieb:** `TIKTOK_FEED_PROXY_URL` auf der Railway-Engine = Webshare Static Residential (Shared, 20 IPs, 250 GB, Germany, High IP
+Reputation, ~8 $/Monat, Konto Armin). Nur die Feed-Requests laufen durch den Proxy (undici ProxyAgent in `adapters/tiktok.ts`),
+alles andere direkt. Gemessen 06.09.2026 aus dem Railway-Container: 8/8 Regionen mit je 20 Rooms. Bei Sperre: im Webshare-
+Dashboard eine andere der 20 IPs eintragen (Proxy List), Variable umsetzen. Der Feed zieht rund 20 GB/Tag bei 3 Seiten pro
+Region und Minute; die 250 GB reichen für 15 Regionen × 1 Seite pro Minute, sonst `FEED_PAGES` senken.
+
+**Reserve (Relay auf einem Gerät zu Hause):**
 
 TikTok beantwortet den `feed`-Endpunkt (Discovery) nur von Wohnanschluss-IPs. Gemessen aus dem Railway-Container:
 EU West 403 leer, US East 200 mit leerem Body (alle paar Minuten eine Seite), Webshare-Datacenter-Proxy 403 (40/40),
 TikTool-signiert 200 leer. `room/info` und `battle/info` funktionieren aus Railway. Deshalb läuft nur die Discovery
 über einen Relay auf einem Gerät mit Wohnanschluss (Mac oder Raspberry Pi), die Engine auf Railway pollt alles andere selbst.
 
+- Bedienung auf dem Mac: `npm run relay:up` startet Relay und Quick-Tunnel und trägt die neue Adresse als
+  `TIKTOK_FEED_RELAY_URL` auf der Railway-Engine ein (Engine deployt neu). `npm run relay:down` stoppt beides.
+  Nach Schlaf oder Neustart des Macs erneut `relay:up`, weil ein Quick-Tunnel dann eine neue Adresse bekommt.
 - Relay: `npm run relay` (apps/engine/src/relay.ts, Port `RELAY_PORT` 3220, Schlüssel `TIKTOK_RELAY_KEY`). Antwortet nur
   auf `/feed?region=…` mit gültigem Header `x-relay-key` und reicht TikToks Antwort unverändert durch.
 - Cloudflare-Tunnel davor (Konto Armin, Tunnel `TIKTOK-BATTLE`): `sudo cloudflared service install <token>` auf dem Mac,

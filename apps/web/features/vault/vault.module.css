@@ -78,9 +78,6 @@
   gap: 8px;
   min-width: 0;
 }
-.fieldSmall {
-  flex: 0 1 150px;
-}
 .big {
   display: flex;
   align-items: baseline;
@@ -106,9 +103,6 @@
   letter-spacing: -0.02em;
   color: var(--text);
   outline: none;
-}
-.bigInputSmall {
-  width: 3ch;
 }
 .unit {
   font-size: 13px;

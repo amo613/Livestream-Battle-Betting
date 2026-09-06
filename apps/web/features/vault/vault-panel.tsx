@@ -1,6 +1,6 @@
 'use client';
 // LP-Vault (PLAN.md §5): NAV je Anteil, eigene Anteile/Wert, ausstehende Gebühren, Deposit/
-// Withdraw/Claim mit Slippage-Toleranz, 7-Tage-APR aus Snapshots. Mathe aus @cbm/domain/vault.
+// Withdraw/Claim mit fester Slippage-Toleranz 1 %, 7-Tage-APR aus Snapshots. Mathe aus @cbm/domain/vault.
 import Link from 'next/link';
 import { useMemo, useState } from 'react';
 import { navPerShareE6, pendingFees, sharesForDeposit, withdrawQuote, FIRST_DEPOSIT_MIN } from '@cbm/domain/vault/math';
@@ -20,7 +20,6 @@ const STEP_LABEL: Record<ExecuteStep, string> = { building: 'Building …', sign
 export function VaultPanel({ initial, viewerAddress }: { initial: VaultResponse; viewerAddress: string | null }) {
   const [mode, setMode] = useState<Mode>('deposit');
   const [amount, setAmount] = useState('100');
-  const [tolerance, setTolerance] = useState('1');
   const [phase, setPhase] = useState<Phase>({ step: 'idle' });
 
   const v = initial.vault
@@ -40,7 +39,9 @@ export function VaultPanel({ initial, viewerAddress }: { initial: VaultResponse;
   const locked = initial.position ? initial.position.unlockTs * 1000 > Date.now() : false;
 
   const input = parseE6(amount);
-  const tolBps = BigInt(Math.max(0, Math.min(5000, Math.round(Number(tolerance) * 100) || 0)));
+  // Feste Slippage-Toleranz 1 %: der NAV bewegt sich zwischen Vorschau und Bestätigung um Bruchteile davon;
+  // das Programm bricht mit SharesBelowMinimum/PayoutBelowMinimum ab, wenn es mehr wird (Entscheidung 05.09.2026).
+  const tolBps = 100n;
   const depositShares = useMemo(() => (v && input && input > 0n ? sharesForDeposit(v, input) : null), [v, input]);
   const withdrawShares = useMemo(() => {
     if (!v || !input || input <= 0n || shares === 0n || nav === 0n) return null;
@@ -127,13 +128,6 @@ export function VaultPanel({ initial, viewerAddress }: { initial: VaultResponse;
             <span className={`${styles.big} ${styles.bigAccent}`}>
               <input className={`display ${styles.bigInput}`} inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} aria-label="Amount in tUSDC" />
               <span className={`num ${styles.unit}`}>tUSDC</span>
-            </span>
-          </label>
-          <label className={`${styles.field} ${styles.fieldSmall}`}>
-            <span className="label">Tolerance</span>
-            <span className={styles.big}>
-              <input className={`display ${styles.bigInput} ${styles.bigInputSmall}`} inputMode="decimal" value={tolerance} onChange={(e) => setTolerance(e.target.value)} aria-label="Slippage tolerance in percent" />
-              <span className={`num ${styles.unit}`}>%</span>
             </span>
           </label>
         </div>

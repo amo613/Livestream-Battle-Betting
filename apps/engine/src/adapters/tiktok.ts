@@ -1,5 +1,6 @@
 // Adapter TikTok (Quelle "selfmade-poll"): unsignierte GETs gegen webcast.tiktok.com und www.tiktok.com.
 // Einzige Datei, die TikTok-URLs kennt.
+import { ProxyAgent, fetch as undiciFetch } from "undici";
 import { env } from "@cbm/domain/env";
 import * as metrics from "../oracle/metrics.ts";
 
@@ -59,15 +60,16 @@ export interface FetchResult<T> {
 // Unsignierter GET gegen TikTok. Kein Cookie, kein msToken, kein X-Bogus/X-Gnarly.
 export const TIKTOK_HEADERS = { "User-Agent": UA, Referer: "https://www.tiktok.com/", Accept: "application/json, text/plain, */*" };
 
-export async function getJson<T = unknown>(endpoint: string, url: string, timeoutMs = 10000, headers: Record<string, string> = TIKTOK_HEADERS): Promise<FetchResult<T>> {
+/** Residential-Proxy nur für den Feed (TIKTOK_FEED_PROXY_URL); alle anderen Endpunkte gehen direkt. */
+// ponytail: ein Proxy-Endpunkt; Upgrade-Pfad bei Sperre: mehrere URLs, Rotation je Request
+const feedProxy = env.TIKTOK_FEED_PROXY_URL ? new ProxyAgent(env.TIKTOK_FEED_PROXY_URL) : null;
+
+export async function getJson<T = unknown>(endpoint: string, url: string, timeoutMs = 10000, headers: Record<string, string> = TIKTOK_HEADERS, viaProxy = false): Promise<FetchResult<T>> {
   const t0 = performance.now();
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), timeoutMs);
   try {
-    const res = await fetch(url, {
-      headers,
-      signal: ctrl.signal,
-    });
+    const res = viaProxy && feedProxy ? await undiciFetch(url, { headers, signal: ctrl.signal, dispatcher: feedProxy }) : await fetch(url, { headers, signal: ctrl.signal });
     const text = await res.text();
     const ms = Math.round(performance.now() - t0);
     if (!res.ok) {
@@ -120,13 +122,16 @@ export const feedUrl = (region: string, maxTime = 0, channelId = 86, reqFrom = "
 
 /**
  * Discovery. TikTok beantwortet den Feed nur von Wohnanschluss-IPs (Rechenzentren: 403 oder leerer Body, gemessen
- * 05.09.2026 auf Railway EU/US und Webshare-Datacenter). Ist TIKTOK_FEED_RELAY_URL gesetzt, fragt die Engine den
- * Feed-Relay (relay.ts auf einem Gerät mit Wohnanschluss), der dieselbe TikTok-Antwort unverändert durchreicht.
+ * 05.09.2026 auf Railway EU/US und Webshare-Datacenter; Webshare Static Residential aus Railway: 8/8 Regionen ok).
+ * Reihenfolge: TIKTOK_FEED_PROXY_URL (Residential-Proxy, Betrieb) → TIKTOK_FEED_RELAY_URL (Relay auf einem Gerät zu
+ * Hause, Reserve) → direkt (lokaler Betrieb am Wohnanschluss).
  */
 export async function feed(region: string, maxTime = 0, channelId = 86, reqFrom = "pc_web_suggested_host") {
-  const r = env.TIKTOK_FEED_RELAY_URL
-    ? await getJson<any>("feed", `${env.TIKTOK_FEED_RELAY_URL.replace(/\/$/, "")}/feed?region=${region}&max_time=${maxTime}&channel_id=${channelId}&req_from=${reqFrom}`, 15000, { "x-relay-key": env.TIKTOK_RELAY_KEY ?? "" })
-    : await getJson<any>("feed", feedUrl(region, maxTime, channelId, reqFrom));
+  const r = feedProxy
+    ? await getJson<any>("feed", feedUrl(region, maxTime, channelId, reqFrom), 15000, TIKTOK_HEADERS, true)
+    : env.TIKTOK_FEED_RELAY_URL
+      ? await getJson<any>("feed", `${env.TIKTOK_FEED_RELAY_URL.replace(/\/$/, "")}/feed?region=${region}&max_time=${maxTime}&channel_id=${channelId}&req_from=${reqFrom}`, 15000, { "x-relay-key": env.TIKTOK_RELAY_KEY ?? "" })
+      : await getJson<any>("feed", feedUrl(region, maxTime, channelId, reqFrom));
   const rooms: FeedRoom[] = r.ok
     ? (r.data.data || []).filter((it: any) => it.type === 1 && it.data && typeof it.data === "object").map((it: any) => it.data)
     : [];
