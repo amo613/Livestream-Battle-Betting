@@ -25,9 +25,15 @@ const schema = z.object({
   SOLANA_DEVNET_RPC_URL: z.string().optional(),
   // Zweiter Helius-Key: der Keeper verteilt Tick-Sends auf beide (jeder Key hat sein eigenes Rate-Limit).
   SOLANA_DEVNET_RPC_URL_2: z.string().optional(),
-  // Dritter Key, exklusiv für Nutzer-Transaktionen der Web-App (Trades, Claims, Session, Vault, Faucet).
-  // Der Keeper darf ihn nicht anfassen, sonst teilen sich Ticks und Trades wieder ein Limit.
+  // Dritter Key: seit 06.09.2026 ebenfalls Keeper (Tick-Lane), damit 28 Märkte ohne 429 laufen.
   SOLANA_DEVNET_RPC_URL_3: z.string().optional(),
+  // Vierter Key, exklusiv für Nutzer-Transaktionen der Web-App (Trades, Claims, Session, Vault, Faucet).
+  // Der Keeper darf ihn nicht anfassen, sonst teilen sich Ticks und Trades wieder ein Limit.
+  SOLANA_DEVNET_RPC_URL_4: z.string().optional(),
+  /** Deckel gleichzeitig offener On-Chain-Märkte (Keeper); der Tracking-Deckel leitet sich daraus ab */
+  KEEPER_MAX_OPEN: z.coerce.number().default(20),
+  /** Getrackte Rooms; ohne Angabe KEEPER_MAX_OPEN + 10 (eine Minute Nachschub, siehe scanner.ts) */
+  MAX_TRACKED: z.coerce.number().optional(),
   // Devnet-Hot-Key (base58 oder JSON-Array): Keeper, Faucet, Bootstrap. Nie im Web-Client.
   SOLANA_PAYER_SECRET_KEY: z.string().optional(),
   SOLANA_PAYER_PUBKEY: z.string().optional(),
@@ -52,7 +58,8 @@ const schema = z.object({
 export const env = schema.parse(process.env);
 
 export const solanaDevnetRpcUrl = () => env.SOLANA_DEVNET_RPC_URL || 'https://api.devnet.solana.com';
-/** RPC für Nutzer-Transaktionen der Web-App: der dritte Key, sonst der primäre. */
-export const solanaDevnetTxRpcUrl = () => env.SOLANA_DEVNET_RPC_URL_3 || solanaDevnetRpcUrl();
-/** Keeper-RPCs (Primär zuerst, dann der zweite), ohne Duplikate. Der dritte Key gehört der Web-App. */
-export const solanaDevnetRpcUrls = (): string[] => [...new Set([solanaDevnetRpcUrl(), env.SOLANA_DEVNET_RPC_URL_2].filter((u): u is string => !!u))];
+/** RPC für Nutzer-Transaktionen der Web-App: der vierte Key, sonst der dritte, sonst der primäre. */
+export const solanaDevnetTxRpcUrl = () => env.SOLANA_DEVNET_RPC_URL_4 || env.SOLANA_DEVNET_RPC_URL_3 || solanaDevnetRpcUrl();
+/** Keeper-RPCs (Primär zuerst für Settlement, dann 2 und 3 für Ticks), ohne Duplikate. Der vierte Key gehört der Web-App. */
+export const solanaDevnetRpcUrls = (): string[] =>
+  [...new Set([solanaDevnetRpcUrl(), env.SOLANA_DEVNET_RPC_URL_2, env.SOLANA_DEVNET_RPC_URL_3].filter((u): u is string => !!u))];

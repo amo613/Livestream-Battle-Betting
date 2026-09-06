@@ -72,10 +72,11 @@ der minimale Code, der funktioniert.
 - `data/`, `.env.local` und alles mit Keys werden nicht committet. Keys liegen in `.env.local`
   (`TIKTOOL_API_KEY`, `NEXT_PUBLIC_PRIVY_APP_ID`, `NEXT_PUBLIC_PRIVY_CLIENT_ID`,
   `PRIVY_APP_SECRET`, `ARCJET_KEY`, `ARCJET_ENV`, `SOLANA_DEVNET_RPC_URL`, `SOLANA_DEVNET_RPC_URL_2`,
-  `SOLANA_DEVNET_RPC_URL_3`, `SOLANA_PAYER_SECRET_KEY`, `SOLANA_PAYER_PUBKEY`, `TEST_USDC_MINT`, `DATABASE_URL`,
+  `SOLANA_DEVNET_RPC_URL_3`, `SOLANA_DEVNET_RPC_URL_4`, `SOLANA_PAYER_SECRET_KEY`, `SOLANA_PAYER_PUBKEY`, `TEST_USDC_MINT`, `DATABASE_URL`,
   `TIKTOK_RELAY_KEY`, auf der Railway-Engine zusätzlich `TIKTOK_FEED_RELAY_URL`).
-- RPC-Keys sind getrennt: Key 1 und 2 gehören dem Keeper (Ticks, open, resolve), Key 3 exklusiv der
+- RPC-Keys sind getrennt: Key 1, 2 und 3 gehören dem Keeper (Key 1 Settlement, 2 und 3 Ticks), Key 4 exklusiv der
   Web-App für Nutzer-Transaktionen (`solanaDevnetTxRpcUrl()`). Nie mischen, jeder Key hat sein Limit.
+  Markt-Deckel `KEEPER_MAX_OPEN` (Railway: 28; bei 30 kamen zu oft 429), Tracking-Deckel = Markt-Deckel + 10.
 - Web-App lokal auf Port 3200, Engine (WebSocket + History-Route, keine UI) auf 3210. Privy Allowed Origins: `http://localhost:3200`
   und die Railway-Domain.
 

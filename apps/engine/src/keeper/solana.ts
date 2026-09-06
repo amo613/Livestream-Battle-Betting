@@ -23,7 +23,7 @@ const SEND_CONCURRENCY = Number(process.env.KEEPER_SEND_CONCURRENCY || 2);
 /** Mindestabstand zwischen zwei RPC-Sends (Helius-Devnet drosselt bei ~10 Anfragen/s hart). */
 const SEND_MIN_GAP_MS = Number(process.env.KEEPER_SEND_GAP_MS || 500);
 /** Deckel gleichzeitig offener On-Chain-Märkte (Ticks skalieren linear damit). */
-const MAX_OPEN_MARKETS = Number(process.env.KEEPER_MAX_OPEN || 20);
+const MAX_OPEN_MARKETS = env.KEEPER_MAX_OPEN;
 const BLOCKHASH_TTL_MS = 15_000;
 const SNAPSHOT_MS = 5 * 60_000;
 /** resolve/void sind Geld: bei 429, Blockhash-Ablauf oder Timeout mehrfach versuchen (Lehre 04.09.2026: 26 von 157

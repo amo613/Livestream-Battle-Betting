@@ -1,12 +1,16 @@
 import { feed, isCoHostCandidate, roomInfo, type FeedRoom } from "../adapters/tiktok.ts";
 import { rooms, startTracking } from "./tracker.ts";
+import { env } from "@cbm/domain/env";
 import { logEvent } from "./log.ts";
 import * as metrics from "./metrics.ts";
 
 export const REGIONS = (process.env.REGIONS || "DE,US,PH,ID,BR,MX,TR,SA,EG,PK,VN,TH,IQ,MA,GB").split(",");
 export const PAGES = Number(process.env.FEED_PAGES || 3);
 export const SCAN_INTERVAL_MS = Number(process.env.SCAN_INTERVAL_MS || 60000);
-export const MAX_TRACKED = Number(process.env.MAX_TRACKED || 50);
+/** Getrackte Rooms = Markt-Deckel + 10. Pro Minute lösen sich bei 5-Minuten-Battles rund ein Fünftel der Märkte auf und
+ *  der Scanner findet 5 bis 7 neue Battles; der Puffer muss also eine Minute Nachschub halten, nicht mehr. Vorher 50 fix:
+ *  30 Rooms wurden alle 2 s gepollt, ohne je einen Markt zu bekommen (Befund 06.09.2026). */
+export const MAX_TRACKED = env.MAX_TRACKED ?? env.KEEPER_MAX_OPEN + 10;
 
 export const scanState = {
   runs: 0,

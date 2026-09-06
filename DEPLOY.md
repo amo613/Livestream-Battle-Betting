@@ -5,7 +5,7 @@
 > Reihenfolge abarbeiten. Immer die neueste Toolchain.
 > Zuletzt verifiziert: 04.09.2026 — Erst-Deploy Slot 493019518, 603 384 B, 14 s über den TPU-Standardpfad.
 > Upgrade 04.09.2026 (Kostenbasis je Seite in Position): Slot 493209096, 604 440 B. Gotcha: bei laufender
-> Engine liefert Key 1 sofort 429; Deploy dann mit `RPC=$SOLANA_DEVNET_RPC_URL_3` (Web-Key) fahren.
+> Engine liefert Key 1 sofort 429; Deploy dann mit `RPC=$SOLANA_DEVNET_RPC_URL_4` (Web-Key) fahren.
 > Upgrade 05.09.2026 (Review-Fixes: `open_exposure_usd` im Vault, `rent_payer` in Position, Sell-Exposure-Guard,
 > Resolve-Konsistenz, Handelsschluss per Uhr): Slot 493472620, 611 472 B. Layouts: Position 161 B, Market 273 B,
 > LpVault unverändert 225 B (Padding 40 → 32). Es gab vor dem Upgrade 0 Position-Accounts, daher keine Migration.
@@ -148,9 +148,9 @@ Das Dockerfile wählt die Service-Variable `RAILWAY_DOCKERFILE_PATH`; Healthchec
 per CLI setzbar). Die Engine hört auf Railways `PORT`, lokal auf `ENGINE_PORT` (3210).
 
 Variablen (per `railway variable set --service <dienst>` aus `.env.local` gesetzt, 05.09.2026):
-- Engine: `DATABASE_URL`, `SOLANA_DEVNET_RPC_URL`, `SOLANA_DEVNET_RPC_URL_2`, `SOLANA_PAYER_SECRET_KEY`,
+- Engine: `DATABASE_URL`, `SOLANA_DEVNET_RPC_URL`, `SOLANA_DEVNET_RPC_URL_2`, `SOLANA_DEVNET_RPC_URL_3`, `SOLANA_PAYER_SECRET_KEY`,
   `SOLANA_PAYER_PUBKEY`, `TEST_USDC_MINT`, `KEEPER_MAX_OPEN`, `RAILWAY_DOCKERFILE_PATH`.
-- Web: `DATABASE_URL`, `SOLANA_DEVNET_RPC_URL_3` (nur Nutzer-Transaktionen), `NEXT_PUBLIC_SOLANA_DEVNET_RPC_URL`,
+- Web: `DATABASE_URL`, `SOLANA_DEVNET_RPC_URL_4` (nur Nutzer-Transaktionen), `NEXT_PUBLIC_SOLANA_DEVNET_RPC_URL`,
   `NEXT_PUBLIC_CLUSTER`, `SOLANA_PAYER_SECRET_KEY`/`_PUBKEY` (Faucet), `TEST_USDC_MINT`, `NEXT_PUBLIC_PRIVY_APP_ID`,
   `NEXT_PUBLIC_PRIVY_CLIENT_ID`, `PRIVY_APP_SECRET`, `ARCJET_KEY`, `ARCJET_ENV=production`,
   `NEXT_PUBLIC_WS_URL=wss://cbmengine-production.up.railway.app`, `RAILWAY_DOCKERFILE_PATH`.
