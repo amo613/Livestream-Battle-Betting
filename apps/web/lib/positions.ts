@@ -8,8 +8,8 @@ import { positionRows, type ChainMarketStatus } from './holdings.ts';
 import { getProgram } from './program.ts';
 import { getDevnetConnection } from './solana.ts';
 
-const statusOf = (m: { battleId: { toString(): string }; status: number; winner: number } | null): ChainMarketStatus | null =>
-  m ? { battleId: m.battleId.toString(), status: m.status, winner: m.winner } : null;
+const statusOf = (m: { battleId: { toString(): string }; status: number; winner: number; finalizedTs?: { toNumber(): number } | number } | null): ChainMarketStatus | null =>
+  m ? { battleId: m.battleId.toString(), status: m.status, winner: m.winner, finalizedMs: m.finalizedTs ? Number(m.finalizedTs) * 1000 || null : null } : null;
 
 /** Bestand eines Nutzers (alle Wallets) in EINEM Markt; [] wenn nie gehandelt oder nach Claim geschlossen. */
 export const readHoldingsForMarket = async (market: PublicKey, addresses: string[]): Promise<PortfolioPosition[]> => {

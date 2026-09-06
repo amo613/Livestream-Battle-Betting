@@ -37,6 +37,8 @@ export interface MarketView {
   scoreA: bigint;
   scoreB: bigint;
   voidReason: number;
+  /** Unix-Sekunden der Auflösung bzw. des Voids, 0 solange offen */
+  finalizedTs: number;
 }
 
 const toMarketView = (pubkey: PublicKey, m: any): MarketView => ({
@@ -68,6 +70,7 @@ const toMarketView = (pubkey: PublicKey, m: any): MarketView => ({
   scoreA: big(m.scoreA),
   scoreB: big(m.scoreB),
   voidReason: m.voidReason,
+  finalizedTs: Number(m.finalizedTs ?? 0),
 });
 
 export const fetchMarket = async (program: BattleProgram, battleId: bigint): Promise<MarketView | null> => {

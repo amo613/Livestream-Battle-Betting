@@ -9,6 +9,7 @@ import { fmtCents, fmtDateTime, fmtE6, fmtE6Signed, pnlClass } from '../../lib/f
 import { useLive } from '../../lib/live-store.tsx';
 import { solscanTx } from '../../lib/cluster.ts';
 import { runTx, type ExecuteStep } from '../trade/execute.ts';
+import { payoutState } from '../../lib/holdings.ts';
 import { previewSell } from '../trade/quote.ts';
 import styles from './portfolio.module.css';
 
@@ -23,8 +24,15 @@ export function Portfolio({ initial, viewerAddress }: { initial: PortfolioRespon
   const [positions, setPositions] = useState(initial.positions);
   useEffect(() => setPositions(initial.positions), [initial.positions]);
 
+  // Frist für den automatischen Crank: bis dahin „awaiting payout“, danach der Claim-Button (alle 15 s neu bewertet)
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), 15_000);
+    return () => clearInterval(t);
+  }, []);
   const open = positions.filter((p) => p.marketStatus === 'open' || p.marketStatus === 'suspended');
-  const claimable = positions.filter((p) => p.claimableE6 != null && BigInt(p.claimableE6) > 0n && !p.claimed);
+  const awaiting = positions.filter((p) => payoutState(p, now) === 'awaiting');
+  const claimable = positions.filter((p) => payoutState(p, now) === 'claimable');
 
   let unrealized = 0n;
   const openRows = open.map((p) => {
@@ -79,10 +87,30 @@ export function Portfolio({ initial, viewerAddress }: { initial: PortfolioRespon
           <div className={`value ${open.length === 0 ? 'ghost' : ''}`}>{open.length}</div>
         </div>
         <div>
-          <div className="label">Claimable</div>
-          <div className={`value ${claimable.length === 0 ? 'ghost' : 'accent'}`}>{fmtE6(claimable.reduce((s, p) => s + BigInt(p.claimableE6 ?? '0'), 0n))}</div>
+          <div className="label">{awaiting.length > 0 && claimable.length === 0 ? 'Awaiting payout' : 'Claimable'}</div>
+          <div className={`value ${claimable.length === 0 && awaiting.length === 0 ? 'ghost' : 'accent'}`}>{fmtE6([...claimable, ...awaiting].reduce((s, p) => s + BigInt(p.claimableE6 ?? '0'), 0n))}</div>
         </div>
       </div>
+
+      {awaiting.length > 0 && (
+        <section>
+          <h2 className="display display-s" style={{ marginBottom: 14 }}>
+            Awaiting payout
+          </h2>
+          <div className="meta" style={{ marginBottom: 10 }}>
+            Paid out automatically within 2 minutes of the result. No action needed.
+          </div>
+          {awaiting.map((p) => (
+            <div key={`${p.battleId}-${p.side}`} className={styles.line}>
+              <span className="num muted">{name(p.battleId, p.side)}</span>
+              {sideChip(p.side)}
+              <span className={styles.rule} />
+              <span className={`num ${styles.lineValue}`}>{fmtE6(p.claimableE6 ?? '0')} tUSDC</span>
+              <span className="chip chip-dashed">{p.marketStatus === 'void' ? 'refund' : 'won'} · paying out</span>
+            </div>
+          ))}
+        </section>
+      )}
 
       {openRows.length === 0 ? (
         <div className="empty">
@@ -139,6 +167,9 @@ export function Portfolio({ initial, viewerAddress }: { initial: PortfolioRespon
           <h2 className="display display-s" style={{ marginBottom: 14 }}>
             Claimable payouts
           </h2>
+          <div className="meta" style={{ marginBottom: 10 }}>
+            The automatic payout did not land yet. Claim it yourself, it costs only the network fee.
+          </div>
           {claimable.map((p) => (
             <div key={`${p.battleId}-${p.side}`} className={styles.line}>
               <span className="num muted">{name(p.battleId, p.side)}</span>

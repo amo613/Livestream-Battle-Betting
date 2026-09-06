@@ -59,6 +59,8 @@ export interface PortfolioPosition {
   claimed: boolean;
   marketStatus: 'open' | 'suspended' | 'resolved' | 'void';
   winner: 'A' | 'B' | null;
+  /** Epoch-ms der Auflösung/des Voids; null solange offen. Steuert „awaiting payout“ gegen „claim“. */
+  finalizedMs: number | null;
 }
 
 export interface TradeRecord {

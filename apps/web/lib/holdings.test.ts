@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { heldSidesOf, positionRows } from './holdings.ts';
+import { AUTO_PAYOUT_GRACE_MS, heldSidesOf, payoutState, positionRows } from './holdings.ts';
 
 const market = (status: number, winner = 0) => ({ battleId: '42', status, winner });
 const pos = (sharesA: bigint, sharesB: bigint, costBasisA: bigint, costBasisB: bigint) => ({ sharesA, sharesB, costBasisA, costBasisB });
@@ -7,7 +7,7 @@ const pos = (sharesA: bigint, sharesB: bigint, costBasisA: bigint, costBasisB: b
 describe('positionRows', () => {
   it('offener Markt: eine Zeile je gehaltener Seite mit ihrem Einstand, nichts abholbar', () => {
     expect(positionRows(pos(0n, 37_180_000n, 0n, 24_320_000n), market(0))).toEqual([
-      { battleId: '42', side: 'B', sharesE6: '37180000', costBasisE6: '24320000', claimableE6: null, claimed: false, marketStatus: 'open', winner: null },
+      { battleId: '42', side: 'B', sharesE6: '37180000', costBasisE6: '24320000', claimableE6: null, claimed: false, marketStatus: 'open', winner: null, finalizedMs: null },
     ]);
   });
   it('beide Seiten gehalten: zwei Zeilen, Einstand je Seite (Fall vom 04.09.2026: 50 auf A, 125 auf B)', () => {
@@ -19,7 +19,7 @@ describe('positionRows', () => {
   });
   it('aufgelöst: Gewinnerseite holt 1 tUSDC je Anteil, Verliererseite 0', () => {
     const rows = positionRows(pos(102_490_000n, 229_800_000n, 49_500_000n, 123_750_000n), market(2, 2));
-    expect(rows[0]).toMatchObject({ side: 'A', claimableE6: '0', marketStatus: 'resolved', winner: 'B' });
+    expect(rows[0]).toMatchObject({ side: 'A', claimableE6: '0', marketStatus: 'resolved', winner: 'B', finalizedMs: null });
     expect(rows[1]).toMatchObject({ side: 'B', claimableE6: '229800000' });
   });
   it('void: Refund je Seite = ihr Einstand, auch ohne Anteile (A komplett verkauft, B gehalten)', () => {
@@ -30,6 +30,18 @@ describe('positionRows', () => {
   it('nichts gehalten, kein Void: keine Zeile', () => {
     expect(positionRows(pos(0n, 0n, 0n, 0n), market(0))).toEqual([]);
     expect(positionRows(pos(0n, 0n, 0n, 0n), market(2, 1))).toEqual([]);
+  });
+});
+
+describe('payoutState', () => {
+  const now = 1_000_000_000;
+  it('offen ⇒ null; frisch aufgelöst ⇒ awaiting; nach 2 min ⇒ claimable; geclaimt ⇒ null', () => {
+    expect(payoutState({ claimableE6: null, claimed: false, finalizedMs: null }, now)).toBeNull();
+    expect(payoutState({ claimableE6: '5000000', claimed: false, finalizedMs: now - 30_000 }, now)).toBe('awaiting');
+    expect(payoutState({ claimableE6: '5000000', claimed: false, finalizedMs: now - AUTO_PAYOUT_GRACE_MS }, now)).toBe('claimable');
+    expect(payoutState({ claimableE6: '5000000', claimed: false, finalizedMs: null }, now)).toBe('claimable'); // Zeit unbekannt ⇒ nicht warten
+    expect(payoutState({ claimableE6: '0', claimed: false, finalizedMs: now }, now)).toBeNull();
+    expect(payoutState({ claimableE6: '5000000', claimed: true, finalizedMs: now }, now)).toBeNull();
   });
 });
 

@@ -23,7 +23,17 @@ export interface ChainMarketStatus {
   battleId: string;
   status: number;
   winner: number;
+  finalizedMs?: number | null;
 }
+
+/** Der Keeper cranked Auszahlungen direkt nach der Auflösung und im 2-Minuten-Nachlauf; so lange gilt „awaiting“. */
+export const AUTO_PAYOUT_GRACE_MS = 120_000;
+
+/** Abholbare Position: erst „awaiting“ (Crank kommt), nach der Frist „claimable“ (selbst abholen); sonst null. */
+export const payoutState = (p: Pick<PortfolioPosition, 'claimableE6' | 'claimed' | 'finalizedMs'>, now: number): 'awaiting' | 'claimable' | null => {
+  if (p.claimed || p.claimableE6 == null || BigInt(p.claimableE6) <= 0n) return null;
+  return p.finalizedMs != null && now - p.finalizedMs < AUTO_PAYOUT_GRACE_MS ? 'awaiting' : 'claimable';
+};
 
 /**
  * Eine Zeile je Seite mit Anteilen oder (bei Void) mit Einstand. Einstand und Refund gehören je Seite
@@ -46,6 +56,7 @@ export const positionRows = (p: ChainPosition, m: ChainMarketStatus): PortfolioP
       claimed: false,
       marketStatus: STATUS[m.status] ?? 'open',
       winner,
+      finalizedMs: m.finalizedMs ?? null,
     });
   }
   return rows;
