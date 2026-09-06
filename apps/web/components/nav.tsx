@@ -1,7 +1,7 @@
 'use client';
 // Shell-Navigation (Redesign 05.09.2026): Ticker mit Live-Zahlen, Nav-Kacheln mit Meta-Wert
 // (aktive Kachel säuregelb), auf Mobile dieselben sechs Einträge als Bottom-Bar. Live-Zahlen
-// (getrackte Battles, Top-Battle) kommen aus dem Live-Store, Rang und P&L vom Server.
+// (getrackte Battles, offene Märkte) kommen aus dem Live-Store, Rang und P&L vom Server.
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { SignInButton } from '../features/account/sign-in-button.tsx';
@@ -13,10 +13,8 @@ import styles from '../app/layout.module.css';
 const useLiveCounts = () => {
   const { battles, markets } = useLive();
   const list = Object.values(battles);
-  const running = list.filter((b) => b.status === 'running');
-  const top = [...running].sort((x, y) => y.viewers - x.viewers)[0] ?? null;
   const open = Object.values(markets).filter((m) => m.status === 'open' || m.status === 'suspended').length;
-  return { tracked: list.length, open, top };
+  return { tracked: list.length, open };
 };
 
 export function Ticker({ address }: { address: string | null }) {
@@ -45,10 +43,9 @@ export function Ticker({ address }: { address: string | null }) {
 
 export function Nav({ address, rank, realizedE6 }: { address: string | null; rank: number | null; realizedE6: string | null }) {
   const pathname = usePathname();
-  const { tracked, top } = useLiveCounts();
+  const { tracked } = useLiveCounts();
   const items = [
     { href: '/', label: 'Feed', meta: String(tracked), active: pathname === '/' },
-    { href: top ? `/b/${top.battleId}` : '/', label: 'Battle', meta: 'live', active: pathname.startsWith('/b/') },
     { href: '/vault', label: 'Vault', meta: 'LP', active: pathname === '/vault' },
     { href: '/leaderboard', label: 'Rank', meta: rank ? `#${rank}` : '–', active: pathname === '/leaderboard' },
     { href: '/me', label: 'Positions', meta: realizedE6 ? fmtE6Signed(BigInt(realizedE6)) : '–', active: pathname === '/me' },
