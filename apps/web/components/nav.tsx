@@ -8,6 +8,7 @@ import { SignInButton } from '../features/account/sign-in-button.tsx';
 import { shortAddress } from '../features/account/wallets.ts';
 import { fmtE6Signed } from '../lib/fmt.ts';
 import { useLive } from '../lib/live-store.tsx';
+import { CreatorSearch } from './creator-search.tsx';
 import styles from '../app/layout.module.css';
 
 const useLiveCounts = () => {
@@ -64,6 +65,7 @@ export function Nav({ address, rank, realizedE6 }: { address: string | null; ran
             <span className={styles.tileMeta}>{it.meta}</span>
           </Link>
         ))}
+        <CreatorSearch />
       </nav>
       <nav className={styles.bottom} aria-label="Mobile">
         {items.map((it) => (

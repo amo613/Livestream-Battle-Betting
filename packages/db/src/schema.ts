@@ -15,6 +15,12 @@ export const creators = pgTable('creators', {
   battles: integer('battles').notNull().default(0),
   wins: integer('wins').notNull().default(0),
   updatedMs: ms('updated_ms').notNull(),
+  // Profil aus api-live/user/room (Creator-Seite, 06.09.2026); null, bis die Seite einmal aufgerufen wurde
+  secUid: text('sec_uid'),
+  avatarLarge: text('avatar_large'),
+  followers: integer('followers'),
+  bio: text('bio'),
+  profileSeenMs: ms('profile_seen_ms'),
 });
 
 export const battles = pgTable(

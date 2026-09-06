@@ -1,7 +1,8 @@
 // Lesepfade für die Web-App (Route-Handler / TanStack Query). Builder, awaitbar.
-import { and, desc, eq, gte, inArray, sql } from 'drizzle-orm';
+import { and, desc, eq, gte, ilike, inArray, or, sql } from 'drizzle-orm';
+import { alias } from 'drizzle-orm/pg-core';
 import { db } from '../client.ts';
-import { faucetGrants, markets, trades, vaultSnapshots } from '../schema.ts';
+import { battles, creators, faucetGrants, markets, trades, vaultSnapshots } from '../schema.ts';
 
 /** Vault-Snapshots ab Zeitpunkt (Basis für NAV-Chart und 7-Tage-APR). */
 export const vaultSnapshotsSince = (sinceMs: number) => db.select().from(vaultSnapshots).where(gte(vaultSnapshots.t, sinceMs)).orderBy(vaultSnapshots.t);
@@ -17,9 +18,58 @@ export const insertTrades = (rows: TradeRow[]) => (rows.length ? db.insert(trade
 // ponytail: liest alle Trades abgeschlossener Märkte; Upgrade-Pfad bei > 100k Zeilen: Aggregat je (user, market) materialisieren
 export const tradesOnFinalizedMarkets = () =>
   db
-    .select({ user: trades.user, market: trades.market, side: trades.side, kind: trades.kind, shares: trades.shares, collateral: trades.collateral, status: markets.status, winner: markets.winner })
+    .select({ user: trades.user, market: trades.market, side: trades.side, kind: trades.kind, shares: trades.shares, collateral: trades.collateral, t: trades.t, status: markets.status, winner: markets.winner })
     .from(trades)
     .innerJoin(markets, and(eq(markets.pubkey, trades.market), inArray(markets.status, ['resolved', 'void'])));
+
+// ---- Creator-Datenbank (Creator-Seite, Suche, Rangliste) ----
+
+export type CreatorRow = typeof creators.$inferSelect;
+
+/** Teilstring über Handle und Anzeigename; Handle-Treffer zuerst, dann nach Elo. */
+export const searchCreators = (q: string, limit = 8) =>
+  db
+    .select()
+    .from(creators)
+    .where(or(ilike(creators.displayId, `%${q}%`), ilike(creators.nickname, `%${q}%`)))
+    .orderBy(sql`case when ${creators.displayId} ilike ${q + '%'} then 0 else 1 end`, desc(creators.rating))
+    .limit(limit);
+
+export const creatorByHandle = (handle: string) => db.select().from(creators).where(ilike(creators.displayId, handle)).limit(1);
+export const creatorById = (userId: string) => db.select().from(creators).where(eq(creators.userId, userId)).limit(1);
+
+/** Profil aus TikTok in die Zeile schreiben (Elo, Battles, Siege bleiben unberührt). */
+export const upsertCreatorProfile = (p: { userId: string; displayId: string; nickname: string; avatar: string | null; avatarLarge: string | null; secUid: string | null; followers: number | null; bio: string }, now: number) =>
+  db
+    .insert(creators)
+    .values({ ...p, updatedMs: now, profileSeenMs: now })
+    .onConflictDoUpdate({
+      target: creators.userId,
+      set: { displayId: p.displayId, nickname: p.nickname, avatar: p.avatar, avatarLarge: p.avatarLarge, secUid: p.secUid, followers: p.followers, bio: p.bio, profileSeenMs: now, updatedMs: now },
+    });
+
+/** Battles eines Creators, neueste zuerst, mit beiden Creator-Zeilen für die Anzeige. */
+const opponentA = alias(creators, 'opp_a');
+const opponentB = alias(creators, 'opp_b');
+export const battlesOfCreator = (userId: string, limit = 20) =>
+  db
+    .select({ battle: battles, creatorA: opponentA, creatorB: opponentB, market: markets })
+    .from(battles)
+    .leftJoin(opponentA, eq(opponentA.userId, battles.creatorA))
+    .leftJoin(opponentB, eq(opponentB.userId, battles.creatorB))
+    .leftJoin(markets, eq(markets.battleId, battles.battleId))
+    .where(or(eq(battles.creatorA, userId), eq(battles.creatorB, userId)))
+    .orderBy(desc(battles.detectedMs))
+    .limit(limit);
+
+/** Rang = 1 + Anzahl Creator mit höherem Elo (nur Creator mit mindestens einem entschiedenen Battle). */
+export const creatorRank = async (rating: number): Promise<number> => {
+  const [r] = await db.select({ n: sql<number>`count(*)`.mapWith(Number) }).from(creators).where(and(sql`${creators.rating} > ${rating}`, sql`${creators.battles} > 0`));
+  return (r?.n ?? 0) + 1;
+};
+
+export const topCreators = (limit = 50) =>
+  db.select().from(creators).where(sql`${creators.battles} > 0`).orderBy(desc(creators.rating), desc(creators.wins)).limit(limit);
 
 type FaucetRule = { ok: true } | { ok: false; reason: string; retryAt: number };
 

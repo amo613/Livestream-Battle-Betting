@@ -1,0 +1,52 @@
+.head {
+  display: flex;
+  gap: 22px;
+  align-items: flex-start;
+}
+.avatar {
+  width: 96px;
+  height: 96px;
+  border-radius: 999px;
+  flex: none;
+  object-fit: cover;
+  border: 2px solid var(--line-strong);
+  background: var(--bg4);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 34px;
+  color: var(--text-2);
+}
+.title {
+  min-width: 0;
+}
+.bio {
+  margin: 8px 0 0;
+  max-width: 520px;
+  color: var(--text-2);
+  font-size: 13px;
+  white-space: pre-line;
+}
+.table {
+  width: 100%;
+  min-width: 560px;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+.table th {
+  text-align: left;
+  padding: 0 0 10px;
+  border-bottom: 1px solid var(--line);
+  font-family: var(--font-mono);
+  font-size: 9px;
+  letter-spacing: 0.14em;
+  color: var(--text-faint);
+  text-transform: uppercase;
+}
+.table td {
+  padding: 12px 0;
+  border-bottom: 1px solid var(--line-soft);
+}
+.table :global(.r) {
+  text-align: right;
+}

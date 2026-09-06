@@ -114,9 +114,12 @@ export interface LeaderboardRow {
   realizedPnlE6: string;
   trades: number;
   battles: number;
+  /** > 0 Siege in Folge, < 0 Verluste in Folge, nach jüngstem abgeschlossenen Markt */
+  streak: number;
 }
 
 export interface LeaderboardResponse {
+  period: 'all' | 'week';
   rows: LeaderboardRow[];
 }
 
@@ -125,4 +128,37 @@ export interface HistoryResponse {
   battleId: string;
   history: { t: number; a: number; b: number }[];
   priceHistory: { t: number; pA: number }[];
+}
+
+// ---- Creator-Datenbank ----
+export interface CreatorSummary {
+  userId: string;
+  displayId: string;
+  nickname: string;
+  avatar: string | null;
+  avatarLarge: string | null;
+  followers: number | null;
+  bio: string;
+  rating: number;
+  battles: number;
+  wins: number;
+}
+
+export interface CreatorPage {
+  creator: CreatorSummary;
+  /** Elo-Rang unter allen Creatorn mit Battles; null ohne Battle */
+  rank: number | null;
+  record: { wins: number; losses: number; voids: number; winRate: number | null; streak: number; avgScore: number | null };
+  /** realisierter P&L des Betrachters auf Märkten dieses Creators; null ohne Trades */
+  myPnlE6: string | null;
+  battles: {
+    battleId: string;
+    detectedMs: number;
+    status: 'running' | 'ended' | 'resolved' | 'void';
+    outcome: 'win' | 'loss' | 'void' | null;
+    myScore: number;
+    oppScore: number;
+    opponent: { displayId: string; nickname: string; avatar: string | null } | null;
+    hadMarket: boolean;
+  }[];
 }

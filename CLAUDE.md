@@ -101,6 +101,10 @@ der minimale Code, der funktioniert.
 - Keeper-Nachlauf alle 2 min: verwaiste offene Märkte voiden, danach abgeschlossene Märkte mit noch offenen
   Positionen erneut cranken (der Crank direkt nach der Auflösung läuft nur einmal). Settlement-Sends laufen auf
   Key 1, Ticks und Halts auf Key 2, damit die Auflösung nie hinter Ticks wartet.
+- Ops-Bot (Telegram, `apps/engine/src/ops`): Alerts mit Entwarnung, `/health`, `/markets`, `/keeper`; nur der Chat aus
+  `TELEGRAM_CHAT_ID`. Creator-Datenbank (`apps/web/lib/creators.ts`, `/c/<handle>`, `/creators`, Suche in der Leiste):
+  Schlüssel TikTok-User-ID, Profil aus `api-live/user/room` (domain/tiktok/profile.ts), Bilanz aus `battles`.
+  Leaderboard mit Woche/Gesamt und Serie (`domain/rules/ranking.ts`); Portfolio zeigt „awaiting payout“ 2 min lang.
 - WS: pro Tick nur der letzte Verlaufspunkt (`history`/`priceHistory` mit einem Element), der Client hängt an;
   volle Verläufe im Snapshot und über `/api/battles/:id/history`.
 
