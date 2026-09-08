@@ -23,6 +23,11 @@ pub const MAX_FEE_BPS: u16 = 1_000;
 /// Kurve (PLAN §3.2)
 pub const MAX_TRADE_OF_L_BPS: u128 = 1_000; // 10 % der Tiefe je Trade
 pub const SUSPEND_TAU_S: u32 = 8;
+/// Signierter Tick (PLAN.md §13): höchstens so alt, wenn die Trade-Transaktion landet; kleine Uhrabweichung nach vorn erlaubt.
+pub const TICK_MAX_AGE_S: i64 = 5;
+pub const TICK_MAX_SKEW_S: i64 = 2;
+/// Domain-Präfix der signierten Tick-Nachricht, damit die Keeper-Signatur nichts anderes bedeuten kann.
+pub const TICK_DOMAIN: &[u8; 8] = b"CBMTICK1";
 pub const MODEL_ONLY_TAU_S: u32 = 15;
 pub const W0_BPS: u128 = 5_000;
 pub const P_MIN_BPS: u128 = 100;

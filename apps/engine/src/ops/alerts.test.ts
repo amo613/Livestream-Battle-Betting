@@ -30,7 +30,7 @@ describe("ops alerts", () => {
   });
   it("Ticks: offene Märkte ohne Sends 2 Minuten ⇒ Alarm; ohne offene Märkte nie", () => {
     const { out } = run([{ ticksSent: 5 }, { ticksSent: 5 }, { ticksSent: 5 }]);
-    expect(out[2]?.[0]).toMatch(/no tick sent for 2 min/);
+    expect(out[2]?.[0]).toMatch(/no tick applied for 2 min/);
     const none = run([{ ticksSent: 5, openMarkets: 0 }, { ticksSent: 5, openMarkets: 0 }, { ticksSent: 5, openMarkets: 0 }]);
     expect(none.out.flat()).toEqual([]);
   });

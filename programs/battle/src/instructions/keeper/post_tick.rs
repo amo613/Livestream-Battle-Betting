@@ -16,8 +16,9 @@ pub struct PostTick<'info> {
     pub market: Box<Account<'info, Market>>,
 }
 
-pub(crate) fn handler(ctx: Context<PostTick>, t: TickPayload) -> Result<()> {
-    let m = &mut ctx.accounts.market;
+/// Tick auf den Markt anwenden: neue Tiefe und Reserven, Status nach der Uhr. Geteilt von post_tick (Keeper) und
+/// buy_with_tick/sell_with_tick (signierter Tick des Nutzers). Liefert die neue Tiefe L.
+pub(crate) fn apply_tick_to_market(m: &mut Market, t: &TickPayload) -> Result<u64> {
     require!(m.status != MARKET_RESOLVED && m.status != MARKET_VOID, BattleError::MarketFinalized);
     require!(t.tick_id > m.tick_id, BattleError::TickNotNewer);
     require!((P_MIN_BPS as u16..=P_MAX_BPS as u16).contains(&t.p_model_bps), BattleError::InvalidParam);
@@ -37,7 +38,12 @@ pub(crate) fn handler(ctx: Context<PostTick>, t: TickPayload) -> Result<()> {
     // raus: der Tick trägt den neuen Preis selbst, Trades gegen den alten Tick weist TickNotNewer/StaleTick ab,
     // und Geschenk-Schübe am Battle-Ende machten den Markt sonst genau dann unhandelbar, wenn gehandelt wird.
     m.status = if t.tau_s < SUSPEND_TAU_S { MARKET_SUSPENDED } else { MARKET_OPEN };
+    Ok(l)
+}
 
+pub(crate) fn handler(ctx: Context<PostTick>, t: TickPayload) -> Result<()> {
+    let m = &mut ctx.accounts.market;
+    let l = apply_tick_to_market(m, &t)?;
     emit!(TickPosted {
         market: m.key(),
         tick_id: t.tick_id,

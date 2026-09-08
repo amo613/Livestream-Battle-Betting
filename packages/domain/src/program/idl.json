@@ -201,6 +201,214 @@
       ]
     },
     {
+      "name": "buy_with_tick",
+      "docs": [
+        "Kauf mit signiertem Oracle-Tick (PLAN.md §13); Ed25519-Instruction über die Tick-Bytes direkt davor."
+      ],
+      "discriminator": [
+        163,
+        110,
+        30,
+        242,
+        227,
+        67,
+        91,
+        73
+      ],
+      "accounts": [
+        {
+          "name": "trade",
+          "accounts": [
+            {
+              "name": "authority",
+              "docs": [
+                "Owner selbst oder der Session-Key; zahlt Rent für eine neue Position und die Tx-Gebühr."
+              ],
+              "writable": true,
+              "signer": true
+            },
+            {
+              "name": "owner"
+            },
+            {
+              "name": "session",
+              "writable": true,
+              "optional": true,
+              "pda": {
+                "seeds": [
+                  {
+                    "kind": "const",
+                    "value": [
+                      115,
+                      101,
+                      115,
+                      115,
+                      105,
+                      111,
+                      110
+                    ]
+                  },
+                  {
+                    "kind": "account",
+                    "path": "owner"
+                  },
+                  {
+                    "kind": "account",
+                    "path": "authority"
+                  }
+                ]
+              }
+            },
+            {
+              "name": "config",
+              "pda": {
+                "seeds": [
+                  {
+                    "kind": "const",
+                    "value": [
+                      99,
+                      111,
+                      110,
+                      102,
+                      105,
+                      103
+                    ]
+                  }
+                ]
+              }
+            },
+            {
+              "name": "lp_vault",
+              "writable": true,
+              "pda": {
+                "seeds": [
+                  {
+                    "kind": "const",
+                    "value": [
+                      108,
+                      112,
+                      95,
+                      118,
+                      97,
+                      117,
+                      108,
+                      116
+                    ]
+                  }
+                ]
+              }
+            },
+            {
+              "name": "market",
+              "writable": true,
+              "pda": {
+                "seeds": [
+                  {
+                    "kind": "const",
+                    "value": [
+                      109,
+                      97,
+                      114,
+                      107,
+                      101,
+                      116
+                    ]
+                  },
+                  {
+                    "kind": "account",
+                    "path": "market.battle_id",
+                    "account": "Market"
+                  }
+                ]
+              }
+            },
+            {
+              "name": "position",
+              "writable": true,
+              "pda": {
+                "seeds": [
+                  {
+                    "kind": "const",
+                    "value": [
+                      112,
+                      111,
+                      115,
+                      105,
+                      116,
+                      105,
+                      111,
+                      110
+                    ]
+                  },
+                  {
+                    "kind": "account",
+                    "path": "market"
+                  },
+                  {
+                    "kind": "account",
+                    "path": "owner"
+                  }
+                ]
+              }
+            },
+            {
+              "name": "owner_usdc",
+              "writable": true
+            },
+            {
+              "name": "collateral_vault",
+              "writable": true
+            },
+            {
+              "name": "liquidity_vault",
+              "writable": true
+            },
+            {
+              "name": "fee_vault",
+              "writable": true
+            },
+            {
+              "name": "treasury_usdc",
+              "writable": true
+            },
+            {
+              "name": "token_program",
+              "address": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
+            },
+            {
+              "name": "system_program",
+              "address": "11111111111111111111111111111111"
+            }
+          ]
+        },
+        {
+          "name": "instructions_sysvar"
+        }
+      ],
+      "args": [
+        {
+          "name": "side",
+          "type": "u8"
+        },
+        {
+          "name": "gross",
+          "type": "u64"
+        },
+        {
+          "name": "min_shares_out",
+          "type": "u64"
+        },
+        {
+          "name": "tick",
+          "type": {
+            "defined": {
+              "name": "SignedTick"
+            }
+          }
+        }
+      ]
+    },
+    {
       "name": "claim",
       "discriminator": [
         62,
@@ -1367,6 +1575,204 @@
       ]
     },
     {
+      "name": "sell_with_tick",
+      "discriminator": [
+        170,
+        111,
+        255,
+        142,
+        59,
+        175,
+        124,
+        56
+      ],
+      "accounts": [
+        {
+          "name": "trade",
+          "accounts": [
+            {
+              "name": "authority",
+              "writable": true,
+              "signer": true
+            },
+            {
+              "name": "owner"
+            },
+            {
+              "name": "session",
+              "writable": true,
+              "optional": true,
+              "pda": {
+                "seeds": [
+                  {
+                    "kind": "const",
+                    "value": [
+                      115,
+                      101,
+                      115,
+                      115,
+                      105,
+                      111,
+                      110
+                    ]
+                  },
+                  {
+                    "kind": "account",
+                    "path": "owner"
+                  },
+                  {
+                    "kind": "account",
+                    "path": "authority"
+                  }
+                ]
+              }
+            },
+            {
+              "name": "config",
+              "pda": {
+                "seeds": [
+                  {
+                    "kind": "const",
+                    "value": [
+                      99,
+                      111,
+                      110,
+                      102,
+                      105,
+                      103
+                    ]
+                  }
+                ]
+              }
+            },
+            {
+              "name": "lp_vault",
+              "writable": true,
+              "pda": {
+                "seeds": [
+                  {
+                    "kind": "const",
+                    "value": [
+                      108,
+                      112,
+                      95,
+                      118,
+                      97,
+                      117,
+                      108,
+                      116
+                    ]
+                  }
+                ]
+              }
+            },
+            {
+              "name": "market",
+              "writable": true,
+              "pda": {
+                "seeds": [
+                  {
+                    "kind": "const",
+                    "value": [
+                      109,
+                      97,
+                      114,
+                      107,
+                      101,
+                      116
+                    ]
+                  },
+                  {
+                    "kind": "account",
+                    "path": "market.battle_id",
+                    "account": "Market"
+                  }
+                ]
+              }
+            },
+            {
+              "name": "position",
+              "writable": true,
+              "pda": {
+                "seeds": [
+                  {
+                    "kind": "const",
+                    "value": [
+                      112,
+                      111,
+                      115,
+                      105,
+                      116,
+                      105,
+                      111,
+                      110
+                    ]
+                  },
+                  {
+                    "kind": "account",
+                    "path": "market"
+                  },
+                  {
+                    "kind": "account",
+                    "path": "owner"
+                  }
+                ]
+              }
+            },
+            {
+              "name": "owner_usdc",
+              "writable": true
+            },
+            {
+              "name": "collateral_vault",
+              "writable": true
+            },
+            {
+              "name": "liquidity_vault",
+              "writable": true
+            },
+            {
+              "name": "fee_vault",
+              "writable": true
+            },
+            {
+              "name": "treasury_usdc",
+              "writable": true
+            },
+            {
+              "name": "token_program",
+              "address": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
+            }
+          ]
+        },
+        {
+          "name": "instructions_sysvar"
+        }
+      ],
+      "args": [
+        {
+          "name": "side",
+          "type": "u8"
+        },
+        {
+          "name": "shares",
+          "type": "u64"
+        },
+        {
+          "name": "min_amount_out",
+          "type": "u64"
+        },
+        {
+          "name": "tick",
+          "type": {
+            "defined": {
+              "name": "SignedTick"
+            }
+          }
+        }
+      ]
+    },
+    {
       "name": "set_halt",
       "discriminator": [
         212,
@@ -2113,6 +2519,21 @@
       "code": 6027,
       "name": "BattleOver",
       "msg": "Battle is over: trading closed by the clock"
+    },
+    {
+      "code": 6028,
+      "name": "TickExpired",
+      "msg": "Signed tick expired: fetch a fresh tick and rebuild the trade"
+    },
+    {
+      "code": 6029,
+      "name": "InvalidTickSignature",
+      "msg": "Signed tick: missing or invalid keeper signature"
+    },
+    {
+      "code": 6030,
+      "name": "TickMarketMismatch",
+      "msg": "Signed tick belongs to another market"
     }
   ],
   "types": [
@@ -2898,9 +3319,52 @@
       }
     },
     {
+      "name": "SignedTick",
+      "docs": [
+        "Vom Keeper signierter Oracle-Tick, den der Nutzer mit buy_with_tick/sell_with_tick mitbringt (PLAN.md §13).",
+        "Borsh-Bytes (46) sind Teil der signierten Nachricht; Reihenfolge und Typen sind Vertrag mit `signed-tick.ts`."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "battle_id",
+            "type": "u64"
+          },
+          {
+            "name": "tick_id",
+            "type": "u64"
+          },
+          {
+            "name": "issued_ts",
+            "docs": [
+              "Unix-Sekunden, wann die Engine signiert hat (Frische-Fenster TICK_MAX_AGE_S)"
+            ],
+            "type": "i64"
+          },
+          {
+            "name": "tau_s",
+            "type": "u32"
+          },
+          {
+            "name": "score_a",
+            "type": "u64"
+          },
+          {
+            "name": "score_b",
+            "type": "u64"
+          },
+          {
+            "name": "p_model_bps",
+            "type": "u16"
+          }
+        ]
+      }
+    },
+    {
       "name": "TickPayload",
       "docs": [
-        "Payload eines Oracle-Ticks. Phase 2 hängt die Signaturprüfung an diesen Struct."
+        "Payload eines Oracle-Ticks, den der Keeper per `post_tick` postet (Übergangspfad, siehe SignedTick)."
       ],
       "type": {
         "kind": "struct",

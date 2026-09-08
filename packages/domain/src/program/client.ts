@@ -3,7 +3,8 @@
 // Nur serverseitig importieren; Client-Komponenten nehmen `constants.ts`.
 import * as anchorModule from '@anchor-lang/core';
 import type { Program as ProgramType } from '@anchor-lang/core';
-import { Keypair, PublicKey, SystemProgram, type Connection, type TransactionInstruction } from '@solana/web3.js';
+import { Keypair, PublicKey, SYSVAR_INSTRUCTIONS_PUBKEY, SystemProgram, type Connection, type TransactionInstruction } from '@solana/web3.js';
+import type { SignedTickFields } from './signed-tick.ts';
 import { BATTLE_IDL } from './constants.ts';
 import type { Battle } from './types.ts';
 
@@ -130,6 +131,37 @@ export const sellIx = (
     })
     .instruction();
 };
+
+/** SignedTick als Anchor-Argument (bigint → BN). */
+const signedTickArg = (t: SignedTickFields) => ({ battleId: bn(t.battleId), tickId: bn(t.tickId), issuedTs: bn(BigInt(t.issuedTs)), tauS: t.tauS, scoreA: bn(t.scoreA), scoreB: bn(t.scoreB), pModelBps: t.pModelBps });
+
+const tradeWithTickAccounts = (battleId: bigint, a: TradeAccounts) => {
+  const market = marketPda(battleId);
+  return {
+    authority: a.authority,
+    owner: a.owner,
+    session: a.session,
+    config: configPda(),
+    lpVault: lpVaultPda(),
+    market,
+    position: positionPda(market, a.owner),
+    ownerUsdc: a.ownerUsdc,
+    ...vaultAccounts(a.treasuryUsdc),
+  };
+};
+
+/** Kauf mit signiertem Tick (PLAN.md §13); die Ed25519-Instruction (signedTickIx) muss direkt davor stehen. */
+export const buyWithTickIx = (program: BattleProgram, battleId: bigint, a: TradeAccounts, side: 1 | 2, gross: bigint, minSharesOut: bigint, tick: SignedTickFields): Promise<TransactionInstruction> =>
+  program.methods
+    .buyWithTick(side, bn(gross), bn(minSharesOut), signedTickArg(tick))
+    .accountsStrict({ trade: { ...tradeWithTickAccounts(battleId, a), systemProgram: SystemProgram.programId }, instructionsSysvar: SYSVAR_INSTRUCTIONS_PUBKEY })
+    .instruction();
+
+export const sellWithTickIx = (program: BattleProgram, battleId: bigint, a: TradeAccounts, side: 1 | 2, shares: bigint, minAmountOut: bigint, tick: SignedTickFields): Promise<TransactionInstruction> =>
+  program.methods
+    .sellWithTick(side, bn(shares), bn(minAmountOut), signedTickArg(tick))
+    .accountsStrict({ trade: tradeWithTickAccounts(battleId, a), instructionsSysvar: SYSVAR_INSTRUCTIONS_PUBKEY })
+    .instruction();
 
 /** rentPayer = position.rent_payer (Owner oder Session-Key): dorthin geht die Rent beim Schließen. */
 export const claimIx = (program: BattleProgram, battleId: bigint, cranker: PublicKey, owner: PublicKey, ownerUsdc: PublicKey, rentPayer: PublicKey): Promise<TransactionInstruction> => {

@@ -64,7 +64,8 @@ export const explainTxError = (err: unknown): string => {
   if (/insufficient funds|insufficient lamports/i.test(message)) return 'Not enough SOL for the network fee — use the faucet on /account.';
   if (/Blockhash expired/i.test(message)) return 'The transaction expired before it was confirmed — nothing was executed. Try again.';
   if (/not confirmed/i.test(message)) return 'Confirmation is taking too long — the transaction may still land. Check your position before retrying.';
-  if (/stale|tick/i.test(message)) return 'The price moved — confirm the new price.';
+  if (/TickExpired/.test(message)) return 'The price tick expired before the trade landed. Try again.';
+  if (/stale|tick/i.test(message)) return 'The price moved. Confirm the new price.';
   if (/AccountNotInitialized/.test(message)) return 'No position on-chain anymore — most likely already paid out automatically.';
   if (/BattleOver/.test(message)) return 'The battle is over — trading is closed.';
   if (/ExposureCapExceeded/.test(message)) return 'House limit reached for this market — try a smaller size or sell later.';
@@ -84,8 +85,26 @@ const serviceSigner: OwnerSigner = {
   signOwner: (address, transaction) => privyService.signTransaction({ address, transaction }),
 };
 
-/** Baut, signiert, sendet — liefert Signatur und (bei Trades/Claims) den Chain-Bestand; wirft mit erklärtem Fehlertext. */
+/**
+ * Baut, signiert, sendet; liefert Signatur und (bei Trades/Claims) den Chain-Bestand; wirft mit erklärtem Fehlertext.
+ * Signierter Tick (PLAN.md §13): ist er beim Landen älter als 5 s (TickExpired), wird genau einmal mit frischem Tick
+ * neu gebaut und gesendet. Liegt die neue Quote unter der Toleranz, endet das wie immer im „Price moved“-Dialog.
+ */
 export const runTx = async (input: TxBuildBody, onStep?: (step: ExecuteStep) => void, signer: OwnerSigner = serviceSigner): Promise<TxExecuteResponse> => {
+  try {
+    return await runOnce(input, onStep, signer);
+  } catch (err) {
+    if (!(err instanceof Error) || !/TickExpired/.test(err.message)) throw err;
+    try {
+      return await runOnce(input, onStep, signer);
+    } catch (again) {
+      if (again instanceof QuoteChangedError) throw again;
+      throw new Error(explainTxError(again));
+    }
+  }
+};
+
+const runOnce = async (input: TxBuildBody, onStep: ((step: ExecuteStep) => void) | undefined, signer: OwnerSigner): Promise<TxExecuteResponse> => {
   try {
     onStep?.('building');
     const body = withSession(input);
@@ -109,6 +128,7 @@ export const runTx = async (input: TxBuildBody, onStep?: (step: ExecuteStep) => 
     return result;
   } catch (err) {
     if (err instanceof QuoteChangedError) throw err;
+    if (err instanceof Error && /TickExpired/.test(err.message)) throw err; // runTx wiederholt einmal
     throw new Error(explainTxError(err));
   }
 };

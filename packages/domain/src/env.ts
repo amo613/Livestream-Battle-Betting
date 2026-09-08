@@ -54,6 +54,8 @@ const schema = z.object({
   TELEGRAM_CHAT_ID: z.string().optional(),
   RAILWAY_ENVIRONMENT_NAME: z.string().optional(),
   ENGINE_PORT: z.coerce.number().default(3210),
+  /** HTTP-Basis der Engine für die Web-Routen (signierte Ticks, PLAN.md §13); Railway: die öffentliche Engine-Domain */
+  ENGINE_URL: z.string().default('http://localhost:3210'),
   /** Railway setzt PORT für den Dienst; lokal gilt ENGINE_PORT */
   PORT: z.coerce.number().optional(),
   POLL_MS: z.coerce.number().default(2000),

@@ -4,6 +4,7 @@ import { EventEmitter } from "node:events";
 import { OPEN_MIN_TAU_S, shouldOpenMarket, type Settlement } from "@cbm/domain/rules/market";
 import { priorFromRatings, updateElo } from "@cbm/domain/rating/elo";
 import { toBps } from "@cbm/domain/pricing/model";
+import type { SignedTick, SignedTickFields } from "@cbm/domain/program/signed-tick";
 import type { BattleSummary, BattleTick, MarketState } from "@cbm/domain/types";
 import type { DbPort } from "../adapters/db.ts";
 import type { Keeper } from "../keeper/types.ts";
@@ -36,13 +37,17 @@ export interface MarketServiceDeps {
   keeper: Keeper;
   db: DbPort;
   l0: bigint;
+  /** Signiert den aktuellen Tick mit dem Keeper-Key (PLAN.md §13); die Web-App legt ihn in die Trade-Transaktion. */
+  signTick: (t: SignedTickFields) => SignedTick;
 }
+
+export type SignedTickReply = { ok: true; signed: SignedTick } | { ok: false; reason: "unknown_market" | "not_tradable" };
 
 const SWEEP_MS = 5_000;
 /** Spiegel-Abgleich mit der Chain: ein RPC-Aufruf für alle offenen Märkte. */
 const RECONCILE_MS = 10_000;
 
-export function startMarketService({ keeper, db, l0 }: MarketServiceDeps) {
+export function startMarketService({ keeper, db, l0, signTick }: MarketServiceDeps) {
   const events = new EventEmitter<MarketServiceEvents>();
   const recs = new Map<string, Rec>();
 
@@ -121,7 +126,7 @@ export function startMarketService({ keeper, db, l0 }: MarketServiceDeps) {
       const p0 = ratings ? priorFromRatings(ratings[0]!, ratings[1]!) : 0.5; // DB weg ⇒ neutraler Prior statt falscher Zahlen
       const summary = summaryOf(b, r.settlement);
       const pubkey = await keeper.openMarket(summary, toBps(p0), l0);
-      r.mirror = new MarketMirror(b.battleId, pubkey, l0, p0, tick.tauS, tick.t);
+      r.mirror = new MarketMirror(b.battleId, pubkey, l0, p0, summary.durationS, tick.tauS, tick.t);
       metrics.inc("markets_opened");
       void db.market(marketRow(r));
       void db.event("market_opened", b.battleId, { pubkey, p0Bps: toBps(p0), l0: l0.toString(), tauS: tick.tauS });
@@ -227,13 +232,9 @@ export function startMarketService({ keeper, db, l0 }: MarketServiceDeps) {
       else if (facts.tauS < OPEN_MIN_TAU_S) r.skipMarket = true;
     }
     if (r.mirror?.open) {
-      const out = r.mirror.tick(tick);
-      if (out.suspend) void keep("suspend", keeper.suspend(b.battleId));
-      if (out.resume) void keep("resume", keeper.resume(b.battleId));
-      if (out.post) {
-        void keep("tick", keeper.postTick(b.battleId, out.post));
-        metrics.inc("ticks_posted");
-      }
+      // Kein Send: der Tick wird zum signierbaren Stand des Spiegels, die Chain bekommt ihn mit dem nächsten Trade.
+      r.mirror.tick(tick);
+      metrics.inc("ticks_applied");
       void db.tick(tick, r.mirror.pModelBps);
       pushMarket(r, true);
     }
@@ -305,6 +306,15 @@ export function startMarketService({ keeper, db, l0 }: MarketServiceDeps) {
     events,
     summaries: (): BattleSummary[] => [...recs.values()].map((r) => summaryOf(r.state, r.settlement)),
     markets: (): MarketState[] => [...recs.values()].filter((r) => r.mirror).map((r) => r.mirror!.snapshot()),
+    /** Signierter aktueller Tick für einen Trade; nur solange der Markt hier offen, unpausiert und unentschieden ist. */
+    signedTick: (battleId: string): SignedTickReply => {
+      const r = recs.get(battleId);
+      if (!r?.mirror) return { ok: false, reason: "unknown_market" };
+      const cur = r.settlement.kind === "pending" ? r.mirror.signable(Date.now()) : null;
+      if (!cur) return { ok: false, reason: "not_tradable" };
+      const { battleId: bid, tickId, tauS, scoreA, scoreB, pModelBps } = cur;
+      return { ok: true, signed: signTick({ battleId: bid, tickId, tauS, scoreA, scoreB, pModelBps, issuedTs: Math.floor(Date.now() / 1000) }) };
+    },
     history: (battleId: string) => {
       const r = recs.get(battleId);
       if (!r) return null;

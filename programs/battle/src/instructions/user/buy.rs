@@ -48,14 +48,19 @@ pub struct Buy<'info> {
 }
 
 pub(crate) fn handler(ctx: Context<Buy>, side: u8, gross: u64, min_shares_out: u64, tick_id: u64) -> Result<()> {
+    execute(ctx.accounts, ctx.bumps.position, side, gross, min_shares_out, tick_id)
+}
+
+/// Der eigentliche Kauf; buy_with_tick ruft ihn nach der Tick-Prüfung mit denselben Accounts.
+pub(crate) fn execute(ctx: &mut Buy, position_bump: u8, side: u8, gross: u64, min_shares_out: u64, tick_id: u64) -> Result<()> {
     let now = Clock::get()?.unix_timestamp;
     require!(side == SIDE_A || side == SIDE_B, BattleError::InvalidSide);
     require!(gross > 0, BattleError::InvalidParam);
-    let config = &ctx.accounts.config;
-    let market = &mut ctx.accounts.market;
+    let config = &ctx.config;
+    let market = &mut ctx.market;
     require_tradable(config, market, tick_id)?;
 
-    let via_session = authorize(&ctx.accounts.authority.key(), &ctx.accounts.owner.key(), &mut ctx.accounts.session, gross, now)?;
+    let via_session = authorize(&ctx.authority.key(), &ctx.owner.key(), &mut ctx.session, gross, now)?;
 
     let fee = bps_ceil(gross, current_fee_bps(config, market))?;
     let net = sub_u64(gross, fee)?;
@@ -78,37 +83,37 @@ pub(crate) fn handler(ctx: Context<Buy>, side: u8, gross: u64, min_shares_out: u
     market.p_pool_bps = price_a_bps(r_a, r_b)?;
     let exposure_after = exposure(market);
     require!(exposure_after <= market.e_max || exposure_after <= exposure_before, BattleError::ExposureCapExceeded);
-    track_exposure(&mut ctx.accounts.lp_vault, exposure_before, exposure_after)?;
+    track_exposure(&mut ctx.lp_vault, exposure_before, exposure_after)?;
 
     // Geld: brutto in den Collateral-Vault, Gebühr von dort an LP/Treasury.
     if via_session {
-        let s = ctx.accounts.session.as_ref().unwrap();
+        let s = ctx.session.as_ref().unwrap();
         usdc_from_user_via_session(
-            &ctx.accounts.owner_usdc.to_account_info(),
-            &ctx.accounts.collateral_vault.to_account_info(),
+            &ctx.owner_usdc.to_account_info(),
+            &ctx.collateral_vault.to_account_info(),
             &s.to_account_info(),
-            &ctx.accounts.owner.key(),
-            &ctx.accounts.authority.key(),
+            &ctx.owner.key(),
+            &ctx.authority.key(),
             s.bump,
-            &ctx.accounts.token_program.to_account_info(),
+            &ctx.token_program.to_account_info(),
             gross,
         )?;
     } else {
         usdc_from_user(
-            &ctx.accounts.owner_usdc.to_account_info(),
-            &ctx.accounts.collateral_vault.to_account_info(),
-            &ctx.accounts.authority.to_account_info(),
-            &ctx.accounts.token_program.to_account_info(),
+            &ctx.owner_usdc.to_account_info(),
+            &ctx.collateral_vault.to_account_info(),
+            &ctx.authority.to_account_info(),
+            &ctx.token_program.to_account_info(),
             gross,
         )?;
     }
-    let vault_info = ctx.accounts.lp_vault.to_account_info();
-    let source = ctx.accounts.collateral_vault.to_account_info();
-    let liquidity = ctx.accounts.liquidity_vault.to_account_info();
-    let fee_acc = ctx.accounts.fee_vault.to_account_info();
-    let treasury = ctx.accounts.treasury_usdc.to_account_info();
-    let token_program = ctx.accounts.token_program.to_account_info();
-    let vault = &mut ctx.accounts.lp_vault;
+    let vault_info = ctx.lp_vault.to_account_info();
+    let source = ctx.collateral_vault.to_account_info();
+    let liquidity = ctx.liquidity_vault.to_account_info();
+    let fee_acc = ctx.fee_vault.to_account_info();
+    let treasury = ctx.treasury_usdc.to_account_info();
+    let token_program = ctx.token_program.to_account_info();
+    let vault = &mut ctx.lp_vault;
     let sinks = FeeSinks {
         source: &source,
         liquidity: &liquidity,
@@ -120,14 +125,14 @@ pub(crate) fn handler(ctx: Context<Buy>, side: u8, gross: u64, min_shares_out: u
     };
     pay_fee(&sinks, vault, config, fee)?;
 
-    let pos = &mut ctx.accounts.position;
+    let pos = &mut ctx.position;
     if pos.owner == Pubkey::default() {
-        pos.owner = ctx.accounts.owner.key();
+        pos.owner = ctx.owner.key();
         pos.market = market.key();
-        pos.bump = ctx.bumps.position;
-        pos.rent_payer = ctx.accounts.authority.key();
+        pos.bump = position_bump;
+        pos.rent_payer = ctx.authority.key();
     } else {
-        require!(pos.owner == ctx.accounts.owner.key() && pos.market == market.key(), BattleError::NotAuthorized);
+        require!(pos.owner == ctx.owner.key() && pos.market == market.key(), BattleError::NotAuthorized);
     }
     if side == SIDE_A {
         pos.shares_a = add_u64(pos.shares_a, out)?;
@@ -139,7 +144,7 @@ pub(crate) fn handler(ctx: Context<Buy>, side: u8, gross: u64, min_shares_out: u
 
     emit!(Traded {
         market: market.key(),
-        owner: ctx.accounts.owner.key(),
+        owner: ctx.owner.key(),
         side,
         kind: 0,
         shares: out,

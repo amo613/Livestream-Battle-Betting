@@ -27,7 +27,7 @@ export function startOps(service: MarketService, keeper: { stats(): string }): (
       scanRuns: scanState.runs,
       roomsSeen: scanState.roomsSeen,
       rpc429: snap.counters.rpc_429 ?? 0,
-      ticksSent: snap.counters.keeper_tick ?? 0,
+      ticksSent: snap.counters.ticks_applied ?? 0,
       openMarkets: service.markets().filter((m) => m.status === "open" || m.status === "suspended").length,
       feedRequests5m: feed?.last5min.count ?? 0,
       feedErrors5m: feed?.last5min.errors ?? 0,

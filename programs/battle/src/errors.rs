@@ -58,4 +58,10 @@ pub enum BattleError {
     InvalidWinner,
     #[msg("Battle is over: trading closed by the clock")]
     BattleOver,
+    #[msg("Signed tick expired: fetch a fresh tick and rebuild the trade")]
+    TickExpired,
+    #[msg("Signed tick: missing or invalid keeper signature")]
+    InvalidTickSignature,
+    #[msg("Signed tick belongs to another market")]
+    TickMarketMismatch,
 }

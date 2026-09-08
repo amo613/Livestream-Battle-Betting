@@ -27,11 +27,13 @@ pub use instructions::lp::claim_lp_fees::*;
 pub use instructions::lp::deposit_lp::*;
 pub use instructions::lp::withdraw_lp::*;
 pub use instructions::user::buy::*;
+pub use instructions::user::buy_with_tick::*;
 pub use instructions::user::claim::*;
 pub use instructions::user::create_session::*;
 pub use instructions::user::revoke_session::*;
 pub use instructions::user::sell::*;
-use state::{LpVaultParams, OpenMarketParams, TickPayload};
+pub use instructions::user::sell_with_tick::*;
+use state::{LpVaultParams, OpenMarketParams, SignedTick, TickPayload};
 
 #[program]
 pub mod battle {
@@ -100,6 +102,15 @@ pub mod battle {
 
     pub fn sell(ctx: Context<Sell>, side: u8, shares: u64, min_amount_out: u64, tick_id: u64) -> Result<()> {
         instructions::user::sell::handler(ctx, side, shares, min_amount_out, tick_id)
+    }
+
+    /// Kauf mit signiertem Oracle-Tick (PLAN.md §13); Ed25519-Instruction über die Tick-Bytes direkt davor.
+    pub fn buy_with_tick(ctx: Context<BuyWithTick>, side: u8, gross: u64, min_shares_out: u64, tick: SignedTick) -> Result<()> {
+        instructions::user::buy_with_tick::handler(ctx, side, gross, min_shares_out, tick)
+    }
+
+    pub fn sell_with_tick(ctx: Context<SellWithTick>, side: u8, shares: u64, min_amount_out: u64, tick: SignedTick) -> Result<()> {
+        instructions::user::sell_with_tick::handler(ctx, side, shares, min_amount_out, tick)
     }
 
     pub fn claim(ctx: Context<Claim>) -> Result<()> {

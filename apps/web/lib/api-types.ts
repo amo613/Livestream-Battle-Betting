@@ -15,8 +15,6 @@ export interface TxBuildBody {
   sharesE6?: string;
   /** Slippage-Schutz: Mindestausgabe in e6 (Anteile bei buy, tUSDC bei sell/withdraw) */
   minOutE6?: string;
-  /** Tick, gegen den bepreist wird — veralteter Tick wird vom Programm abgelehnt */
-  tickId?: string;
   /** create_session: Pubkey des Browser-Keypairs; buy/sell: welcher Session-Key signiert */
   sessionPubkey?: string;
   expiresTs?: number;

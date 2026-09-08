@@ -164,7 +164,7 @@ pub struct OpenMarketParams {
     pub tau_s: u32,
 }
 
-/// Payload eines Oracle-Ticks. Phase 2 hängt die Signaturprüfung an diesen Struct.
+/// Payload eines Oracle-Ticks, den der Keeper per `post_tick` postet (Übergangspfad, siehe SignedTick).
 #[derive(AnchorSerialize, AnchorDeserialize, Clone, Copy, Debug)]
 pub struct TickPayload {
     pub score_a: u64,
@@ -172,4 +172,26 @@ pub struct TickPayload {
     pub tau_s: u32,
     pub p_model_bps: u16,
     pub tick_id: u64,
+}
+
+/// Vom Keeper signierter Oracle-Tick, den der Nutzer mit buy_with_tick/sell_with_tick mitbringt (PLAN.md §13).
+/// Borsh-Bytes (46) sind Teil der signierten Nachricht; Reihenfolge und Typen sind Vertrag mit `signed-tick.ts`.
+#[derive(AnchorSerialize, AnchorDeserialize, Clone, Copy, Debug)]
+pub struct SignedTick {
+    pub battle_id: u64,
+    pub tick_id: u64,
+    /// Unix-Sekunden, wann die Engine signiert hat (Frische-Fenster TICK_MAX_AGE_S)
+    pub issued_ts: i64,
+    pub tau_s: u32,
+    pub score_a: u64,
+    pub score_b: u64,
+    pub p_model_bps: u16,
+}
+
+impl SignedTick {
+    pub const LEN: usize = 8 + 8 + 8 + 4 + 8 + 8 + 2; // 46
+
+    pub fn as_payload(&self) -> TickPayload {
+        TickPayload { score_a: self.score_a, score_b: self.score_b, tau_s: self.tau_s, p_model_bps: self.p_model_bps, tick_id: self.tick_id }
+    }
 }

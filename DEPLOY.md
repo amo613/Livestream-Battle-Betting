@@ -155,9 +155,22 @@ Variablen (per `railway variable set --service <dienst>` aus `.env.local` gesetz
 - Web: `DATABASE_URL`, `SOLANA_DEVNET_RPC_URL_4` (nur Nutzer-Transaktionen), `NEXT_PUBLIC_SOLANA_DEVNET_RPC_URL`,
   `NEXT_PUBLIC_CLUSTER`, `SOLANA_PAYER_SECRET_KEY`/`_PUBKEY` (Faucet), `TEST_USDC_MINT`, `NEXT_PUBLIC_PRIVY_APP_ID`,
   `NEXT_PUBLIC_PRIVY_CLIENT_ID`, `PRIVY_APP_SECRET`, `ARCJET_KEY`, `ARCJET_ENV=production`,
-  `NEXT_PUBLIC_WS_URL=wss://cbmengine-production.up.railway.app`, `RAILWAY_DOCKERFILE_PATH`.
+  `NEXT_PUBLIC_WS_URL=wss://cbmengine-production.up.railway.app`, `ENGINE_URL=https://cbmengine-production.up.railway.app`
+  (signierte Ticks für Trades, PLAN.md §13; ohne die Variable gilt `http://localhost:3210` und jeder Trade scheitert),
+  `RAILWAY_DOCKERFILE_PATH`.
   `NEXT_PUBLIC_*` und `DATABASE_URL` werden beim Build ins Image gebacken (ARGs im Dockerfile); nach einer Änderung
   neu deployen.
+
+### Pull-Oracle-Umstieg (PLAN.md §13), Reihenfolge
+1. Programm-Upgrade (Schritte 1 bis 4): `buy_with_tick`/`sell_with_tick` kommen dazu, `buy`/`sell`/`post_tick` bleiben.
+2. `ENGINE_URL` auf der Web-App setzen (`--skip-deploys`), dann ZUERST die Web-App, DANACH die Engine deployen
+   (im Railway-Dashboard das Engine-Deployment des Pushs abbrechen und nach dem Web-Deploy neu auslösen). Grund: die
+   alte Web-App handelt mit `buy`/`sell` gegen den letzten Chain-Tick; sendet die neue Engine keine Ticks mehr, wäre
+   dieser Preis minutenlang veraltet. Andersherum ist harmlos: die neue Web-App bekommt von der alten Engine kein
+   signiertes Tick (404) und meldet „Market is closed“, bis die Engine nachzieht. Ab dann holt die Web-App die Ticks
+   signiert von `/api/markets/:id/tick`.
+3. `/health` der Engine: `rpc` zeigt nur noch Key 1 (Settlement) plus Ausweich-Keys bei 429; Ziel ≤ 0,3 Aufrufe/s.
+4. Übernächstes Upgrade: `buy`, `sell`, `post_tick` entfernen.
 
 ### Discovery-Proxy und Feed-Relay, seit 05.09.2026
 

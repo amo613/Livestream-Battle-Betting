@@ -55,7 +55,7 @@ export const evaluate = (state: AlertState, sample: OpsSample): { state: AlertSt
   // 429: Zuwachs über die letzten 5 Proben
   const five = samples.slice(-6);
   const d429 = five.length >= 2 ? five[five.length - 1]!.rpc429 - five[0]!.rpc429 : 0;
-  flip("rpc429", d429 > RPC429_PER_5MIN, `Keeper: ${fmt(d429)} × 429 from Helius in 5 min (limit ${RPC429_PER_5MIN}). Ticks are being dropped.`, `Keeper: 429 rate back to normal (${fmt(d429)} in 5 min).`);
+  flip("rpc429", d429 > RPC429_PER_5MIN, `Keeper: ${fmt(d429)} × 429 from Helius in 5 min (limit ${RPC429_PER_5MIN}). Settlement sends fall back to the next key.`, `Keeper: 429 rate back to normal (${fmt(d429)} in 5 min).`);
 
   // Ticks: offene Märkte, aber seit N Minuten kein gesendeter Tick
   const win = samples.slice(-(TICKS_SILENT_MIN + 1));
@@ -63,7 +63,7 @@ export const evaluate = (state: AlertState, sample: OpsSample): { state: AlertSt
     sample.openMarkets > 0 &&
     win.length === TICKS_SILENT_MIN + 1 &&
     win[win.length - 1]!.ticksSent === win[0]!.ticksSent;
-  flip("ticks", silent, `Keeper: ${sample.openMarkets} open markets but no tick sent for ${TICKS_SILENT_MIN} min.`, `Keeper: ticks flowing again.`);
+  flip("ticks", silent, `Oracle: ${sample.openMarkets} open markets but no tick applied for ${TICKS_SILENT_MIN} min.`, `Oracle: ticks flowing again.`);
 
   // Feed/Proxy: hohe Fehlerquote am Feed-Endpunkt
   const feedBad = sample.feedRequests5m >= 5 && sample.feedErrors5m / sample.feedRequests5m >= FEED_ERROR_RATE;
@@ -77,7 +77,7 @@ export const healthText = (s: OpsSample, battles: number, uptimeS: number, activ
     `Engine up ${Math.floor(uptimeS / 3600)}h ${Math.floor((uptimeS % 3600) / 60)}m`,
     `Battles ${battles} · open markets ${s.openMarkets}`,
     `Last scan: ${fmt(s.roomsSeen)} rooms (${s.scanRuns} scans)`,
-    `Ticks sent ${fmt(s.ticksSent)} · 429 total ${fmt(s.rpc429)}`,
+    `Ticks applied ${fmt(s.ticksSent)} · 429 total ${fmt(s.rpc429)}`,
     `Feed 5 min: ${s.feedRequests5m} requests, ${s.feedErrors5m} errors${s.feedLastError ? ` (${s.feedLastError})` : ""}`,
     activeAlerts.length ? `Active alerts: ${activeAlerts.join(", ")}` : "No active alerts",
   ].join("\n");

@@ -7,6 +7,9 @@ import { createApproveInstruction, TOKEN_PROGRAM_ID } from '@solana/spl-token';
 import { Keypair, PublicKey, SystemProgram } from '@solana/web3.js';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { applyTick, exposureOf, feeBps, priceABps, quoteBuy, quoteSell } from '../../packages/domain/src/pricing/cpmm.ts';
+import { signTick, signedTickIx, type SignedTickFields } from '../../packages/domain/src/program/signed-tick.ts';
+import { MarketMirror } from '../../apps/engine/src/market/mirror.ts';
+import type { BattleTick } from '../../packages/domain/src/types.ts';
 import { accFeeIncrement, pendingFees, sharesForDeposit } from '../../packages/domain/src/vault/math.ts';
 import {
   CONFIG_PARAMS,
@@ -15,6 +18,7 @@ import {
   VAULT_PARAMS,
   WINNER,
   buyIx,
+  buyWithTickIx,
   claimIx,
   claimLpFeesIx,
   collateralVaultPda,
@@ -31,6 +35,7 @@ import {
   postTickIx,
   resolveIx,
   sellIx,
+  sellWithTickIx,
   sessionPda,
   setHaltIx,
   voidMarketIx,
@@ -92,6 +97,7 @@ const BATTLE_VOID = 43n;
 const BATTLE_BOTH = 44n;
 const BATTLE_EXPO = 45n;
 const BATTLE_CLOCK = 46n;
+const BATTLE_TICK = 47n;
 const L0 = 1_000n * USD;
 const DURATION = 301;
 const FEE_BASE = 100n;
@@ -138,6 +144,20 @@ const claim = async (u: User, id = BATTLE, rentPayer = u.keypair.publicKey) => {
   const ix = await claimIx(h.program, id, h.payer.publicKey, u.keypair.publicKey, u.usdc, rentPayer);
   return () => h.send([ix], [h.payer]);
 };
+/** Signierter Tick (PLAN.md §13): Keeper = h.payer (keeper_authority), issuedTs = LiteSVM-Uhr. */
+const signed = (id: bigint, t: { tickId: bigint; tauS: number; scoreA: bigint; scoreB: bigint; pModelBps: number; issuedTs?: number }, signer = h.payer) =>
+  signTick({ battleId: id, tickId: t.tickId, issuedTs: t.issuedTs ?? h.now(), tauS: t.tauS, scoreA: t.scoreA, scoreB: t.scoreB, pModelBps: t.pModelBps }, signer.secretKey);
+type Signed = ReturnType<typeof signed>;
+/** [Ed25519-Instruction, buy_with_tick]; `claim` erlaubt einen anderen Tick im Argument als in der Signatur (Manipulationstests). */
+const buyWithTick = async (u: User, side: 1 | 2, gross: bigint, st: Signed, minOut = 0n, id = BATTLE_TICK, opts: { claim?: SignedTickFields; withoutSigIx?: boolean; sigPubkey?: Uint8Array; s?: Session | null } = {}) => {
+  const ix = await buyWithTickIx(h.program, id, tradeAccounts(u, opts.s ?? null), side, gross, minOut, opts.claim ?? st.tick);
+  const ixs = opts.withoutSigIx ? [ix] : [signedTickIx(opts.sigPubkey ? { ...st, signer: opts.sigPubkey } : st), ix];
+  return () => h.send(ixs, [opts.s ? opts.s.key : u.keypair]);
+};
+const sellWithTick = async (u: User, side: 1 | 2, shares: bigint, st: Signed, minOut = 0n, id = BATTLE_TICK) => {
+  const ix = await sellWithTickIx(h.program, id, tradeAccounts(u), side, shares, minOut, st.tick);
+  return () => h.send([signedTickIx(st), ix], [u.keypair]);
+};
 const openMarket = async (battleId: bigint, l0 = L0, tauS = 301, keeper = h.payer) => {
   // Start = jetzt (LiteSVM-Uhr): die Uhr-Sperre in require_tradable rechnet mit start_ms + duration_s
   const ix = await openMarketIx(h.program, keeper.publicKey, { battleId, creatorA: battleId * 10n + 1n, creatorB: battleId * 10n + 2n, p0Bps: 5_000, l0, durationS: DURATION, startMs: h.now() * 1000, tauS });
@@ -179,7 +199,7 @@ const checkInvariants = (label: string) => {
     const cur = byMarket.get(k) ?? { a: 0n, b: 0n, cost: 0n };
     byMarket.set(k, { a: cur.a + big(p.sharesA), b: cur.b + big(p.sharesB), cost: cur.cost + big(p.costBasisA) + big(p.costBasisB) });
   }
-  for (const id of [BATTLE, BATTLE_VOID, BATTLE_BOTH, BATTLE_EXPO, BATTLE_CLOCK]) {
+  for (const id of [BATTLE, BATTLE_VOID, BATTLE_BOTH, BATTLE_EXPO, BATTLE_CLOCK, BATTLE_TICK]) {
     const pk = marketPda(id).toBase58();
     if (!h.exists(marketPda(id))) continue;
     const m = marketAcc(id);
@@ -664,5 +684,184 @@ describe('Exposure-Guard beim Verkauf, Oracle-Konsistenz, Uhr-Sperre, NAV mit Ex
     h.send([await voidMarketIx(h.program, h.payer.publicKey, BATTLE_CLOCK, 1)], [h.payer]);
     (await claim(t2, BATTLE_CLOCK))();
     checkInvariants('nach Uhr-Test');
+  });
+});
+
+describe('Handel mit signiertem Tick (PLAN.md §13)', () => {
+  /** Erwartung wie das Programm: Tick anwenden (falls neuer als der Markt), dann Kauf zur Gebühr des Tick-τ. */
+  const expectBuy = (m: MarketAcc, t: SignedTickFields, side: 'A' | 'B', gross: bigint) => {
+    const fresh = t.tickId > big(m.tickId);
+    const r = fresh ? applyTick(L0, t.tauS, DURATION, BigInt(t.pModelBps), reservesOf(m)) : { reserves: reservesOf(m), l: big(m.l) };
+    const tau = fresh ? t.tauS : m.tauS;
+    return quoteBuy(r.reserves, bookOf(m), side, gross, feeBps(tau, DURATION, FEE_BASE, FEE_RAMP), r.l, big(m.eMax));
+  };
+
+  it('gültiger Tick: Reserven wie post_tick + buy, Markt trägt Tick-Werte, Slippage-Grenze greift', async () => {
+    (await openMarket(BATTLE_TICK))();
+    const st = signed(BATTLE_TICK, { tickId: 1n, tauS: 250, scoreA: 1_000n, scoreB: 500n, pModelBps: 7_000 });
+    const before = marketAcc(BATTLE_TICK);
+    // Referenz: L = L0·√(250/301) ≈ 911,4 tUSDC (Trade-Deckel 10 % davon ⇒ 50 statt 100), p_target = w·0,70 + (1−w)·0,50
+    // mit w = 0,5 + 0,5·(1 − 250/301), dann Kauf 49,5 netto zur Gebühr aus τ = 250
+    const q = expectBuy(before, st.tick, 'A', 50n * USD);
+    expect(q.ok).toBe(true);
+    expect(expectBuy(before, st.tick, 'A', 100n * USD).ok).toBe(false); // 99 netto > 10 % der geschrumpften Tiefe
+    h.expectError('SharesBelowMinimum', await buyWithTick(t1, SIDE.A, 50n * USD, st, q.out + 1n));
+    h.expectError('TradeTooLarge', await buyWithTick(t1, SIDE.A, 100n * USD, st));
+    const usdcBefore = h.tokenBalance(t1.usdc);
+    const logs = (await buyWithTick(t1, SIDE.A, 50n * USD, st, q.out))();
+    console.log(`buy_with_tick CU: ${Harness.cuFromLogs(logs)}`);
+    const m = marketAcc(BATTLE_TICK);
+    expect(big(m.tickId)).toBe(1n);
+    expect(m.pModelBps).toBe(7_000);
+    expect(m.tauS).toBe(250);
+    expect([big(m.scoreA), big(m.scoreB)]).toEqual([1_000n, 500n]);
+    expect(m.status).toBe(MARKET_STATUS.OPEN);
+    expect(big(m.sharesOutA)).toBe(q.out);
+    expect([big(m.rA), big(m.rB)]).toEqual([q.reserves.rA, q.reserves.rB]);
+    expect(big(posOf(t1, BATTLE_TICK).sharesA)).toBe(q.out);
+    expect(usdcBefore - h.tokenBalance(t1.usdc)).toBe(50n * USD);
+    checkInvariants('nach buy_with_tick');
+  });
+
+  it('derselbe Tick ein zweites Mal: keine zweite Re-Zentrierung, nur der Trade bewegt den Pool', async () => {
+    const st = signed(BATTLE_TICK, { tickId: 1n, tauS: 250, scoreA: 1_000n, scoreB: 500n, pModelBps: 7_000 });
+    const before = marketAcc(BATTLE_TICK);
+    const plain = quoteBuy(reservesOf(before), bookOf(before), 'B', 50n * USD, feeBps(before.tauS, DURATION, FEE_BASE, FEE_RAMP), big(before.l), big(before.eMax));
+    expect(expectBuy(before, st.tick, 'B', 50n * USD).out).toBe(plain.out);
+    (await buyWithTick(t2, SIDE.B, 50n * USD, st))();
+    const m = marketAcc(BATTLE_TICK);
+    expect(big(m.sharesOutB)).toBe(plain.out);
+    expect(big(m.tickId)).toBe(1n);
+    checkInvariants('nach zweitem Trade auf Tick 1');
+  });
+
+  it('Ablehnungen: älterer Tick, fremder Signer, fehlende Ed25519-Instruction, manipuliertes Argument, anderer Markt', async () => {
+    const base = { tauS: 249, scoreA: 1_100n, scoreB: 500n, pModelBps: 7_100 };
+    h.expectError('StaleTick', await buyWithTick(t3, SIDE.A, 10n * USD, signed(BATTLE_TICK, { tickId: 0n, ...base })));
+    // fremder Signer mit eigenem Pubkey: die Runtime-Prüfung stimmt, unser Programm lehnt ab, weil es nicht der Keeper ist
+    h.expectError('InvalidTickSignature', await buyWithTick(t3, SIDE.A, 10n * USD, signed(BATTLE_TICK, { tickId: 2n, ...base }, Keypair.generate())));
+    // fremde Signatur unter dem Keeper-Pubkey: fällt schon im Ed25519-Programm (Custom 2 = InvalidSignature), unser Code läuft gar nicht
+    const forged = await buyWithTick(t3, SIDE.A, 10n * USD, signed(BATTLE_TICK, { tickId: 2n, ...base }, Keypair.generate()), 0n, BATTLE_TICK, { sigPubkey: h.payer.publicKey.toBytes() });
+    expect(() => forged()).toThrow(/index: 1, error: InstructionErrorCustom \{ code: 2 \}/);
+    h.expectError('InvalidTickSignature', await buyWithTick(t3, SIDE.A, 10n * USD, signed(BATTLE_TICK, { tickId: 2n, ...base }), 0n, BATTLE_TICK, { withoutSigIx: true }));
+    const st = signed(BATTLE_TICK, { tickId: 2n, ...base });
+    h.expectError('InvalidTickSignature', await buyWithTick(t3, SIDE.A, 10n * USD, st, 0n, BATTLE_TICK, { claim: { ...st.tick, pModelBps: 9_000 } })); // Argument ≠ signierte Nachricht
+    h.expectError('InvalidTickSignature', await buyWithTick(t3, SIDE.A, 10n * USD, st, 0n, BATTLE_TICK, { claim: { ...st.tick, tickId: 3n } }));
+    h.expectError('TickMarketMismatch', await buyWithTick(t3, SIDE.A, 10n * USD, signed(BATTLE, { tickId: 2n, ...base }), 0n, BATTLE_TICK)); // Tick für Markt 42 auf Markt 47
+    expect(big(marketAcc(BATTLE_TICK).tickId)).toBe(1n); // nichts davon hat den Markt verändert
+    checkInvariants('nach abgelehnten Ticks');
+  });
+
+  it('Frische: 5 s alt ist ok, 6 s alt oder 3 s in der Zukunft ist abgelaufen; die Uhr des Programms entscheidet', async () => {
+    const base = { tauS: 248, scoreA: 1_200n, scoreB: 500n, pModelBps: 7_150 };
+    h.expectError('TickExpired', await buyWithTick(t3, SIDE.A, 10n * USD, signed(BATTLE_TICK, { tickId: 2n, ...base, issuedTs: h.now() - 6 })));
+    h.expectError('TickExpired', await buyWithTick(t3, SIDE.A, 10n * USD, signed(BATTLE_TICK, { tickId: 2n, ...base, issuedTs: h.now() + 3 })));
+    const st = signed(BATTLE_TICK, { tickId: 2n, ...base, issuedTs: h.now() - 5 });
+    (await buyWithTick(t3, SIDE.A, 10n * USD, st))();
+    expect(big(marketAcc(BATTLE_TICK).tickId)).toBe(2n);
+    // derselbe Tick nach 6 s: abgelaufen, obwohl die Signatur stimmt
+    h.warp(6);
+    h.expectError('TickExpired', await buyWithTick(t3, SIDE.A, 10n * USD, st));
+    h.warp(-6);
+    checkInvariants('nach Frische-Tests');
+  });
+
+  it('τ < 8 s im Tick pausiert den Markt: kein Handel', async () => {
+    h.expectError('MarketNotOpen', await buyWithTick(t3, SIDE.A, 10n * USD, signed(BATTLE_TICK, { tickId: 3n, tauS: 7, scoreA: 1_200n, scoreB: 500n, pModelBps: 7_200 })));
+    // die Prüfung lehnt vor dem Trade ab: der Markt bleibt bei Tick 2 und offen
+    const m = marketAcc(BATTLE_TICK);
+    expect(big(m.tickId)).toBe(2n);
+    expect(m.status).toBe(MARKET_STATUS.OPEN);
+  });
+
+  it('zehn Käufer mit demselben Tick: gleicher Modellpreis, steigende Pool-Preise, Slippage-Grenze greift beim letzten', async () => {
+    const st = signed(BATTLE_TICK, { tickId: 3n, tauS: 240, scoreA: 1_500n, scoreB: 600n, pModelBps: 7_400 });
+    const buyers = Array.from({ length: 10 }, () => h.user(1_000));
+    const firstQuote = expectBuy(marketAcc(BATTLE_TICK), st.tick, 'A', 20n * USD);
+    let lastPrice = 0;
+    for (const [i, u] of buyers.entries()) {
+      const m = marketAcc(BATTLE_TICK);
+      const q = expectBuy(m, st.tick, 'A', 20n * USD);
+      if (i === 9) {
+        h.expectError('SharesBelowMinimum', await buyWithTick(u, SIDE.A, 20n * USD, st, firstQuote.out)); // erwartet den Preis des ersten
+      }
+      (await buyWithTick(u, SIDE.A, 20n * USD, st, q.out))();
+      const after = marketAcc(BATTLE_TICK);
+      expect(big(after.sharesOutA) - big(m.sharesOutA)).toBe(q.out);
+      expect(after.pModelBps).toBe(7_400);
+      expect(after.pPoolBps).toBeGreaterThan(lastPrice);
+      lastPrice = after.pPoolBps;
+    }
+    expect(big(marketAcc(BATTLE_TICK).tickId)).toBe(3n);
+    checkInvariants('nach zehn Käufern');
+  });
+
+  it('Verkauf mit neuerem Tick: Tick wird angewendet, Auszahlung wie die Referenz, Slippage-Grenze greift', async () => {
+    const st = signed(BATTLE_TICK, { tickId: 4n, tauS: 200, scoreA: 1_600n, scoreB: 900n, pModelBps: 6_800 });
+    const m = marketAcc(BATTLE_TICK);
+    const held = big(posOf(t1, BATTLE_TICK).sharesA);
+    const r = applyTick(L0, 200, DURATION, 6_800n, reservesOf(m));
+    const q = quoteSell(r.reserves, bookOf(m), 'A', held / 2n, feeBps(200, DURATION, FEE_BASE, FEE_RAMP), big(m.eMax));
+    expect(q.ok).toBe(true);
+    h.expectError('PayoutBelowMinimum', await sellWithTick(t1, SIDE.A, held / 2n, st, q.payout + 1n));
+    const usdcBefore = h.tokenBalance(t1.usdc);
+    (await sellWithTick(t1, SIDE.A, held / 2n, st, q.payout))();
+    expect(h.tokenBalance(t1.usdc) - usdcBefore).toBe(q.payout);
+    const after = marketAcc(BATTLE_TICK);
+    expect(big(after.tickId)).toBe(4n);
+    expect(after.tauS).toBe(200);
+    expect(big(posOf(t1, BATTLE_TICK).sharesA)).toBe(held - held / 2n);
+    checkInvariants('nach sell_with_tick');
+  });
+
+  it('gemischt: post_tick des Keepers (Tick 5) zählt, signierter Tick 5 handelt, signierter Tick 4 ist veraltet', async () => {
+    (await tick(BATTLE_TICK, { scoreA: 1_700n, scoreB: 900n, tauS: 190, pModelBps: 6_900, tickId: 5n }))();
+    h.expectError('StaleTick', await buyWithTick(t2, SIDE.A, 10n * USD, signed(BATTLE_TICK, { tickId: 4n, tauS: 200, scoreA: 1_600n, scoreB: 900n, pModelBps: 6_800 })));
+    const st = signed(BATTLE_TICK, { tickId: 5n, tauS: 190, scoreA: 1_700n, scoreB: 900n, pModelBps: 6_900 });
+    const m = marketAcc(BATTLE_TICK);
+    const q = expectBuy(m, st.tick, 'A', 10n * USD);
+    (await buyWithTick(t2, SIDE.A, 10n * USD, st, q.out))();
+    expect(big(marketAcc(BATTLE_TICK).sharesOutA) - big(m.sharesOutA)).toBe(q.out);
+    checkInvariants('nach gemischten Ticks');
+  });
+
+  it('Kreuzprobe: der Engine-Spiegel zeigt exakt den Preis, den der Trade auf der Chain bekommt', async () => {
+    const m = marketAcc(BATTLE_TICK);
+    const mirror = new MarketMirror(BATTLE_TICK.toString(), marketPda(BATTLE_TICK).toBase58(), L0, 0.5, DURATION, m.tauS, h.now() * 1000);
+    mirror.syncFromChain({ rA: big(m.rA), rB: big(m.rB), l: big(m.l), tickId: big(m.tickId), ...bookOf(m), halted: m.halted });
+    expect(mirror.snapshot().tickId).toBe(Number(m.tickId));
+    // Oracle-Tick wie im Betrieb: Scores + Restzeit, den Modellpreis rechnet der Spiegel selbst
+    const oracle: BattleTick = { battleId: BATTLE_TICK.toString(), t: h.now() * 1000, scoreA: 2_400, scoreB: 900, tauS: 150, durationS: DURATION, status: 1, source: 'selfmade-poll' };
+    mirror.tick(oracle);
+    const snap = mirror.snapshot();
+    expect(snap.tickId).toBe(Number(m.tickId) + 1);
+    const cur = mirror.signable(h.now() * 1000)!;
+    const st = signed(BATTLE_TICK, { tickId: cur.tickId, tauS: cur.tauS, scoreA: cur.scoreA, scoreB: cur.scoreB, pModelBps: cur.pModelBps });
+    // Vorschau aus dem Spiegel (wie quote.ts im Web) …
+    const preview = quoteBuy({ rA: big(snap.rA), rB: big(snap.rB) }, bookOf(m), 'B', 30n * USD, BigInt(snap.feeBps), big(snap.l), big(snap.eMax));
+    // … muss dem Chain-Ergebnis mit genau diesem signierten Tick entsprechen
+    (await buyWithTick(t3, SIDE.B, 30n * USD, st, preview.out))();
+    const after = marketAcc(BATTLE_TICK);
+    expect(big(after.sharesOutB) - big(m.sharesOutB)).toBe(preview.out);
+    expect([big(after.rA), big(after.rB)]).toEqual([preview.reserves.rA, preview.reserves.rB]);
+    expect(after.pModelBps).toBe(cur.pModelBps);
+    // Abgleich danach: Spiegel übernimmt den Chain-Stand, Projektion und Chain sind identisch
+    mirror.syncFromChain({ rA: big(after.rA), rB: big(after.rB), l: big(after.l), tickId: big(after.tickId), ...bookOf(after), halted: after.halted });
+    expect(mirror.snapshot().priceABps).toBe(after.pPoolBps);
+    checkInvariants('nach Kreuzprobe');
+  });
+
+  it('Auflösung und Claim nach signierten Ticks laufen wie gehabt', async () => {
+    const m = marketAcc(BATTLE_TICK);
+    const ix = await resolveIx(h.program, h.payer.publicKey, BATTLE_TICK, WINNER.A, 2_400n, 900n, h.now() * 1000);
+    h.send([ix], [h.payer]);
+    expect(marketAcc(BATTLE_TICK).status).toBe(MARKET_STATUS.RESOLVED);
+    const sharesA = big(posOf(t1, BATTLE_TICK).sharesA);
+    const before = h.tokenBalance(t1.usdc);
+    (await claim(t1, BATTLE_TICK))();
+    expect(h.tokenBalance(t1.usdc) - before).toBe(sharesA); // 1 tUSDC je Gewinner-Anteil
+    h.expectError('MarketFinalized', await buyWithTick(t2, SIDE.A, 10n * USD, signed(BATTLE_TICK, { tickId: 7n, tauS: 100, scoreA: 2_400n, scoreB: 900n, pModelBps: 8_000 })));
+    void m;
+    checkInvariants('nach Auflösung des Tick-Markts');
   });
 });

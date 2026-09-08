@@ -1,14 +1,15 @@
-// POST /api/tx/build — unsignierte Transaktion bauen (PLAN.md §6). Body/Antwort: lib/api-types.ts.
-// Trades werden gegen den ON-CHAIN-Tick bepreist (nicht gegen den WS-Spiegel), damit ein verlorener
-// Keeper-Tick keinen StaleTick auslöst. signer = 'session' für buy/sell mit Session-Key.
-// Die Quote kommt aus demselben On-Chain-Stand: weicht sie von der Vorschau des Clients ab,
-// bestätigt der Nutzer den neuen Preis, statt in der Simulation an min_out zu scheitern.
+// POST /api/tx/build: unsignierte Transaktion bauen (PLAN.md §6). Body/Antwort: lib/api-types.ts.
+// Trades (PLAN.md §13): signierter Tick von der Engine plus Chain-Stand des Markts; die Quote rechnet genau wie das
+// Programm (Tick anwenden, falls neuer, dann Trade). Weicht sie von der Vorschau des Clients ab, bestätigt der
+// Nutzer den neuen Preis, statt in der Simulation an min_out zu scheitern. signer = 'session' für buy/sell mit Session-Key.
 import { PublicKey } from '@solana/web3.js';
 import { z } from 'zod';
 import { feeBps, quoteBuy, quoteSell } from '@cbm/domain/pricing/cpmm';
 import { CONFIG_PARAMS } from '@cbm/domain/program/constants';
+import { projectTick } from '@cbm/domain/program/projection';
 import { fetchMarket } from '@cbm/domain/program/reader';
-import { buildBuy, buildClaim, buildClaimLpFees, buildCreateSession, buildDepositLp, buildRevokeSession, buildSell, buildWithdrawLp, type Built } from '@cbm/domain/program/tx';
+import { buildBuyWithTick, buildClaim, buildClaimLpFees, buildCreateSession, buildDepositLp, buildRevokeSession, buildSellWithTick, buildWithdrawLp, type Built } from '@cbm/domain/program/tx';
+import { fetchSignedTick } from '../../../../lib/engine.ts';
 import { jsonError, parseBody, withErrors } from '../../../../lib/api-helpers.ts';
 import { getViewer, ownsAddress } from '../../../../lib/auth.ts';
 import type { TxBuildBody, TxBuildResponse } from '../../../../lib/api-types.ts';
@@ -26,7 +27,6 @@ const bodySchema = z.object({
   amountE6: e6.optional(),
   sharesE6: e6.optional(),
   minOutE6: e6.optional(),
-  tickId: z.string().optional(),
   sessionPubkey: z.string().optional(),
   expiresTs: z.number().int().positive().optional(),
   maxSpendE6: e6.optional(),
@@ -59,27 +59,31 @@ export const POST = withErrors(async (request) => {
         const battleId = BigInt(need(b.battleId, 'battleId'));
         const sideName = need(b.side, 'side');
         const side = sideName === 'A' ? 1 : 2;
-        const market = await fetchMarket(ctx.program, battleId);
+        const [market, signed] = await Promise.all([fetchMarket(ctx.program, battleId), fetchSignedTick(battleId)]);
         if (!market) return jsonError(404, 'Market does not exist on-chain');
-        if (market.status !== 0) return jsonError(409, market.status === 1 ? 'Market paused' : 'Market is closed');
-        const input = { owner, sessionKey, battleId, side: side as 1 | 2, tickId: market.tickId };
+        if (market.status !== 0 || market.halted) return jsonError(409, market.status === 1 || market.halted ? 'Market paused' : 'Market is closed');
+        if (!signed.ok) {
+          if (signed.reason === 'unavailable') return jsonError(503, 'Price feed unavailable right now. Try again in a moment.');
+          return jsonError(409, signed.reason === 'unknown_market' ? 'Market is closed' : 'Market paused');
+        }
+        const input = { owner, sessionKey, battleId, side: side as 1 | 2 };
         const minOut = BigInt(b.minOutE6 ?? '0');
-        // Dieselbe Rechnung wie das Programm, mit dessen Zahlen (Reserven, Handelsbuch, τ des letzten Ticks).
-        const feeNow = feeBps(market.tauS, market.durationS, BigInt(CONFIG_PARAMS.feeBaseBps), BigInt(CONFIG_PARAMS.feeRampBps));
-        const reserves = { rA: market.rA, rB: market.rB };
+        // Dieselbe Rechnung wie das Programm: Chain-Stand, signierten Tick anwenden (falls neuer), dann Trade mit der Gebühr aus τ.
+        const p = projectTick(market, signed.signed.tick);
+        const feeNow = feeBps(p.tauS, market.durationS, BigInt(CONFIG_PARAMS.feeBaseBps), BigInt(CONFIG_PARAMS.feeRampBps));
         const book = { sharesOutA: market.sharesOutA, sharesOutB: market.sharesOutB, collateralIn: market.collateralIn, housePaid: market.housePaid, costBasisTotal: market.costBasisTotal };
         if (b.kind === 'buy') {
           const amount = BigInt(need(b.amountE6, 'amountE6'));
-          const q = quoteBuy(reserves, book, sideName, amount, feeNow, market.l, market.eMax);
+          const q = quoteBuy(p.reserves, book, sideName, amount, feeNow, p.l, market.eMax);
           if (!q.ok) return jsonError(409, q.reason === 'trade_too_large' ? 'Too large for the pool' : 'House limit reached');
           quote = { outE6: q.out.toString(), feeE6: q.fee.toString() };
-          built = await buildBuy(ctx, input, amount, minOut);
+          built = await buildBuyWithTick(ctx, input, amount, minOut, signed.signed);
         } else {
           const shares = BigInt(need(b.sharesE6, 'sharesE6'));
-          const q = quoteSell(reserves, book, sideName, shares, feeNow, market.eMax);
-          if (!q.ok) return jsonError(409, 'House limit reached — this sale would push house exposure over the cap');
+          const q = quoteSell(p.reserves, book, sideName, shares, feeNow, market.eMax);
+          if (!q.ok) return jsonError(409, 'House limit reached: this sale would push house exposure over the cap');
           quote = { outE6: q.payout.toString(), feeE6: q.fee.toString() };
-          built = await buildSell(ctx, input, shares, minOut);
+          built = await buildSellWithTick(ctx, input, shares, minOut, signed.signed);
         }
         signer = sessionKey ? 'session' : 'owner';
         break;

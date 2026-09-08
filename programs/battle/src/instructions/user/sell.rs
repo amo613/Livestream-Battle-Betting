@@ -51,16 +51,21 @@ pub struct Sell<'info> {
 }
 
 pub(crate) fn handler(ctx: Context<Sell>, side: u8, shares: u64, min_amount_out: u64, tick_id: u64) -> Result<()> {
+    execute(ctx.accounts, side, shares, min_amount_out, tick_id)
+}
+
+/// Der eigentliche Verkauf; sell_with_tick ruft ihn nach der Tick-Prüfung mit denselben Accounts.
+pub(crate) fn execute(ctx: &mut Sell, side: u8, shares: u64, min_amount_out: u64, tick_id: u64) -> Result<()> {
     let now = Clock::get()?.unix_timestamp;
     require!(side == SIDE_A || side == SIDE_B, BattleError::InvalidSide);
     require!(shares > 0, BattleError::InvalidParam);
-    let config = &ctx.accounts.config;
-    let market = &mut ctx.accounts.market;
+    let config = &ctx.config;
+    let market = &mut ctx.market;
     require_tradable(config, market, tick_id)?;
     // Verkäufe verbrauchen kein Session-Budget (Geld fließt zum Owner).
-    authorize(&ctx.accounts.authority.key(), &ctx.accounts.owner.key(), &mut ctx.accounts.session, 0, now)?;
+    authorize(&ctx.authority.key(), &ctx.owner.key(), &mut ctx.session, 0, now)?;
 
-    let pos = &mut ctx.accounts.position;
+    let pos = &mut ctx.position;
     let held = if side == SIDE_A { pos.shares_a } else { pos.shares_b };
     require!(shares <= held, BattleError::InsufficientShares);
     let exposure_before = exposure(market);
@@ -70,14 +75,14 @@ pub(crate) fn handler(ctx: Context<Sell>, side: u8, shares: u64, min_amount_out:
     let payout = sub_u64(gross, fee)?;
     require!(payout >= min_amount_out, BattleError::PayoutBelowMinimum);
 
-    let vault_info = ctx.accounts.lp_vault.to_account_info();
-    let source = ctx.accounts.collateral_vault.to_account_info();
-    let liquidity = ctx.accounts.liquidity_vault.to_account_info();
-    let fee_acc = ctx.accounts.fee_vault.to_account_info();
-    let treasury = ctx.accounts.treasury_usdc.to_account_info();
-    let token_program = ctx.accounts.token_program.to_account_info();
-    let owner_usdc = ctx.accounts.owner_usdc.to_account_info();
-    let vault = &mut ctx.accounts.lp_vault;
+    let vault_info = ctx.lp_vault.to_account_info();
+    let source = ctx.collateral_vault.to_account_info();
+    let liquidity = ctx.liquidity_vault.to_account_info();
+    let fee_acc = ctx.fee_vault.to_account_info();
+    let treasury = ctx.treasury_usdc.to_account_info();
+    let token_program = ctx.token_program.to_account_info();
+    let owner_usdc = ctx.owner_usdc.to_account_info();
+    let vault = &mut ctx.lp_vault;
     // Reicht das Collateral des Markts nicht, kommt die Differenz aus dem LP-Kapital.
     if gross > market.collateral_in {
         let draw = sub_u64(gross, market.collateral_in)?;
@@ -127,7 +132,7 @@ pub(crate) fn handler(ctx: Context<Sell>, side: u8, shares: u64, min_amount_out:
 
     emit!(Traded {
         market: market.key(),
-        owner: ctx.accounts.owner.key(),
+        owner: ctx.owner.key(),
         side,
         kind: 1,
         shares,

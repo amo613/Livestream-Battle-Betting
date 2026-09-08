@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { CRANK_GRACE_MS, CRANK_MAX_FAILURES, STALE_GRACE_MS, capReached, countRpc, isDueForCrank, isStaleOpen, planCrank, planSweep, rpcMethodOf, rpcStatsText, type MarketClock, type RpcStats } from "./rules.ts";
+import { CRANK_GRACE_MS, CRANK_MAX_FAILURES, STALE_GRACE_MS, acrossLanes, capReached, countRpc, isDueForCrank, isRateLimited, isStaleOpen, planCrank, planSweep, rpcMethodOf, rpcStatsText, type MarketClock, type RpcStats } from "./rules.ts";
 
 const NOW = 1_800_000_000_000;
 const m = (over: Partial<MarketClock>): MarketClock => ({ battleId: 1n, status: 0, startMs: NOW - 301_000, durationS: 301, finalizedTs: 0, ...over });
@@ -44,6 +44,40 @@ describe("keeper rules", () => {
     expect(failures.get("7")).toBe(CRANK_MAX_FAILURES);
     expect(planCrank([done], failures, t + 3_600_000)).toEqual([]); // aufgegeben, auch Stunden später
     expect(planCrank([fresh], failures, t + 30_000)).toHaveLength(1); // der andere Markt läuft unabhängig
+  });
+  it("Sends über die Keys: 429 ⇒ nächster Key, anderer Fehler ⇒ sofort hoch, alle 429 ⇒ letzter 429", async () => {
+    const lanes = ["key1", "key2", "key3"];
+    const paused: string[] = [];
+    const tried: string[] = [];
+    const sig = await acrossLanes(
+      lanes,
+      async (l) => {
+        tried.push(l);
+        if (l === "key1") throw new Error("429 Too Many Requests");
+        return `sig-${l}`;
+      },
+      isRateLimited,
+      (l) => paused.push(l),
+    );
+    expect(sig).toBe("sig-key2");
+    expect(tried).toEqual(["key1", "key2"]);
+    expect(paused).toEqual(["key1"]);
+    // Programmfehler: kein zweiter Key (sonst doppelte Sends)
+    const tried2: string[] = [];
+    await expect(
+      acrossLanes(lanes, async (l) => {
+        tried2.push(l);
+        throw new Error("Error Code: MarketFinalized.");
+      }, isRateLimited),
+    ).rejects.toThrow(/MarketFinalized/);
+    expect(tried2).toEqual(["key1"]);
+    // alle drosseln ⇒ der letzte 429 kommt hoch
+    await expect(
+      acrossLanes(lanes, async () => {
+        throw new Error('{"jsonrpc":"2.0","error":{"code":-32429,"message":"rate limited"}}');
+      }, isRateLimited),
+    ).rejects.toThrow(/rate limited/);
+    expect(isRateLimited(new Error("Blockhash expired"))).toBe(false);
   });
   it("Deckel zählt eigene und fremde offene Märkte", () => {
     expect(capReached(20, 0, 28)).toBe(false);

@@ -8,20 +8,21 @@ import {
 } from '@solana/spl-token';
 import { LAMPORTS_PER_SOL, PublicKey, SystemProgram, Transaction, type Connection } from '@solana/web3.js';
 import {
-  buyIx,
+  buyWithTickIx,
   claimIx,
   claimLpFeesIx,
   configPda,
   createSessionIx,
   depositLpIx,
   revokeSessionIx,
-  sellIx,
+  sellWithTickIx,
   sessionPda,
   withdrawLpIx,
   marketPda,
   type BattleProgram,
 } from './client.ts';
 import { fetchPosition } from './reader.ts';
+import { signedTickIx, type SignedTick } from './signed-tick.ts';
 
 export const SESSION_SOL_TOPUP = 0.02 * LAMPORTS_PER_SOL; // Tx-Gebühren + Rent für Positionen des Session-Keys
 
@@ -52,42 +53,26 @@ export interface TradeInput {
   sessionKey: PublicKey | null;
   battleId: bigint;
   side: 1 | 2;
-  tickId: bigint;
 }
 
-export const buildBuy = (ctx: BuildContext, i: TradeInput, gross: bigint, minSharesOut: bigint) =>
-  buyIx(
-    ctx.program,
-    i.battleId,
-    {
-      authority: i.sessionKey ?? i.owner,
-      owner: i.owner,
-      session: i.sessionKey ? sessionPda(i.owner, i.sessionKey) : null,
-      ownerUsdc: ownerAta(ctx.usdcMint, i.owner),
-      treasuryUsdc: treasuryAta(ctx.usdcMint),
-    },
-    i.side,
-    gross,
-    minSharesOut,
-    i.tickId,
-  ).then((ix) => finish(ctx, new Transaction().add(ix), i.sessionKey ?? i.owner));
+const tradeAccounts = (ctx: BuildContext, i: TradeInput) => ({
+  authority: i.sessionKey ?? i.owner,
+  owner: i.owner,
+  session: i.sessionKey ? sessionPda(i.owner, i.sessionKey) : null,
+  ownerUsdc: ownerAta(ctx.usdcMint, i.owner),
+  treasuryUsdc: treasuryAta(ctx.usdcMint),
+});
 
-export const buildSell = (ctx: BuildContext, i: TradeInput, shares: bigint, minAmountOut: bigint) =>
-  sellIx(
-    ctx.program,
-    i.battleId,
-    {
-      authority: i.sessionKey ?? i.owner,
-      owner: i.owner,
-      session: i.sessionKey ? sessionPda(i.owner, i.sessionKey) : null,
-      ownerUsdc: ownerAta(ctx.usdcMint, i.owner),
-      treasuryUsdc: treasuryAta(ctx.usdcMint),
-    },
-    i.side,
-    shares,
-    minAmountOut,
-    i.tickId,
-  ).then((ix) => finish(ctx, new Transaction().add(ix), i.sessionKey ?? i.owner));
+/** Kauf mit signiertem Tick (PLAN.md §13): Ed25519-Instruction, dann buy_with_tick. */
+export const buildBuyWithTick = async (ctx: BuildContext, i: TradeInput, gross: bigint, minSharesOut: bigint, signed: SignedTick): Promise<Built> => {
+  const ix = await buyWithTickIx(ctx.program, i.battleId, tradeAccounts(ctx, i), i.side, gross, minSharesOut, signed.tick);
+  return finish(ctx, new Transaction().add(signedTickIx(signed), ix), i.sessionKey ?? i.owner);
+};
+
+export const buildSellWithTick = async (ctx: BuildContext, i: TradeInput, shares: bigint, minAmountOut: bigint, signed: SignedTick): Promise<Built> => {
+  const ix = await sellWithTickIx(ctx.program, i.battleId, tradeAccounts(ctx, i), i.side, shares, minAmountOut, signed.tick);
+  return finish(ctx, new Transaction().add(signedTickIx(signed), ix), i.sessionKey ?? i.owner);
+};
 
 /** Session anlegen + tUSDC-Delegation an die Session-PDA + SOL für den Session-Key. Der Owner signiert. */
 export const buildCreateSession = async (ctx: BuildContext, owner: PublicKey, sessionKey: PublicKey, expiresTs: number, maxSpend: bigint) => {

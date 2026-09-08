@@ -1,6 +1,8 @@
 // Market-Service end-to-end gegen echte Fixtures: Tracker → Service → aufzeichnender Keeper + Fake-DB.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { BattleSummary, TickPayload, VoidReason } from "@cbm/domain/types";
+import { Keypair } from "@solana/web3.js";
+import { signTick, verifyTick } from "@cbm/domain/program/signed-tick";
+import type { BattleSummary, VoidReason } from "@cbm/domain/types";
 import type { Keeper, SettleResult } from "../keeper/types.ts";
 import type { Row } from "../oracle/fixtures/replay.ts";
 
@@ -31,15 +33,6 @@ class RecordingKeeper implements Keeper {
     this.rec("openMarket", battle, p0Bps, l0);
     return `pk-${battle.battleId}`;
   }
-  async postTick(battleId: string, tick: TickPayload) {
-    this.rec("postTick", battleId, tick);
-  }
-  async suspend(battleId: string) {
-    this.rec("suspend", battleId);
-  }
-  async resume(battleId: string) {
-    this.rec("resume", battleId);
-  }
   async resolve(battleId: string, winner: "A" | "B", scoreA: number, scoreB: number, endMs: number): Promise<SettleResult> {
     this.rec("resolve", battleId, winner, scoreA, scoreB, endMs);
     return { kind: "resolved" as const, signature: `sig-${battleId}` };
@@ -58,6 +51,9 @@ class RecordingKeeper implements Keeper {
   names = () => this.calls.map((c) => c.name);
   of = (name: string) => this.calls.filter((c) => c.name === name);
 }
+
+const TICK_SIGNER = Keypair.generate();
+const deps = (keeper: Keeper, db: ReturnType<typeof fakeDb>) => ({ keeper, db, l0: 1_000_000_000n, signTick: (t: Parameters<typeof signTick>[0]) => signTick(t, TICK_SIGNER.secretKey) });
 
 const fakeDb = () => ({
   creator: vi.fn(async () => undefined),
@@ -91,10 +87,10 @@ afterEach(() => {
 });
 
 describe("market service", () => {
-  it("öffnet bei τ ≥ 90 mit Elo-Prior, postet Ticks, löst mit dem TikTok-Ergebnis auf und aktualisiert Elo", async () => {
+  it("öffnet bei τ ≥ 90 mit Elo-Prior, wendet Ticks nur im Spiegel an (kein Send), löst mit dem TikTok-Ergebnis auf und aktualisiert Elo", async () => {
     const keeper = new RecordingKeeper();
     const db = fakeDb();
-    const svc = startMarketService({ keeper, db, l0: 1_000_000_000n });
+    const svc = startMarketService(deps(keeper, db));
     const pushed: string[] = [];
     svc.events.on("market", (m) => pushed.push(m.status));
     const removed: string[] = [];
@@ -111,14 +107,9 @@ describe("market service", () => {
     expect(open.args[2]).toBe(1_000_000_000n);
     expect(db.ratings).toHaveBeenCalledWith([track.finished[0]!.hostUserId, track.finished[0]!.rivalUserId]);
 
-    const ticks = keeper.of("postTick");
-    expect(ticks.length).toBeGreaterThan(5);
-    expect(ticks.length).toBeLessThan(rows.length); // Throttle greift
-    const firstTick = ticks[0]!.args[1] as TickPayload;
-    expect(firstTick.tickId).toBe(1n);
-    expect(firstTick.pModelBps).toBeGreaterThanOrEqual(100);
-    // τ < 8 am Ende ⇒ suspend
-    expect(keeper.names()).toContain("suspend");
+    // Pull-Oracle: der Keeper sendet weder Ticks noch Halts; jeder Oracle-Tick wird im Spiegel angewendet und gepusht
+    expect(keeper.names().every((n) => n === "openMarket" || n === "resolve" || n === "crankClaims")).toBe(true);
+    expect(db.tick.mock.calls.length).toBeGreaterThan(5);
 
     // Ergebnis kommt erst ~20 s nach Ende, bis dahin pending; danach resolve + crank, einmal
     const b = track.current ?? track.finished[0]!;
@@ -126,7 +117,6 @@ describe("market service", () => {
     expect(res).toHaveLength(1);
     expect(res[0]!.args).toEqual([id, "A", b.result![b.hostUserId]!.score, b.result![b.rivalUserId!]!.score, b.endTimeMs]);
     expect(keeper.of("crankClaims")).toHaveLength(1);
-    expect(keeper.names().indexOf("resolve")).toBeGreaterThan(keeper.names().lastIndexOf("postTick"));
     expect(db.updateRatings).toHaveBeenCalledTimes(1);
     const [ra, rb] = db.updateRatings.mock.calls[0] as unknown as [{ rating: number; won: boolean }, { rating: number; won: boolean }];
     expect(ra.won).toBe(true);
@@ -147,7 +137,7 @@ describe("market service", () => {
   it("Room offline vor Ende ⇒ voidMarket(room_offline), keine Elo-Änderung", async () => {
     const keeper = new RecordingKeeper();
     const db = fakeDb();
-    const svc = startMarketService({ keeper, db, l0: 1_000_000_000n });
+    const svc = startMarketService(deps(keeper, db));
     const rows = loadFixture("offline_before_end");
     const id = "7681422085356587777";
     await replay(rows);
@@ -163,7 +153,7 @@ describe("market service", () => {
   it("Übergabe: spät erkanntes erstes Battle (τ < 90) bekommt keinen Markt, wird aber aufgelöst; zweites öffnet", async () => {
     const keeper = new RecordingKeeper();
     const db = fakeDb();
-    const svc = startMarketService({ keeper, db, l0: 1_000_000_000n });
+    const svc = startMarketService(deps(keeper, db));
     await replay(loadFixture("handoff_next_battle"));
     expect(keeper.of("openMarket").map((c) => (c.args[0] as BattleSummary).battleId)).toEqual(["7681421834307177224"]);
     expect(keeper.of("resolve")).toHaveLength(0);
@@ -184,14 +174,14 @@ describe("market service: Abschluss und Aufräumen", () => {
   it("Battle verschwindet bei TikTok: Markt wird data_gap gevoidet, Battle entfernt, danach keine Pushes und keine Ticks mehr", async () => {
     const keeper = new RecordingKeeper();
     const db = fakeDb();
-    const svc = startMarketService({ keeper, db, l0: 1_000_000_000n });
+    const svc = startMarketService(deps(keeper, db));
     const order: string[] = [];
     svc.events.on("battle", (b) => order.push(`battle:${b.status}`));
     svc.events.on("market", (m) => order.push(`market:${m.status}`));
     svc.events.on("removed", () => order.push("removed"));
     const track = await replay(live);
     expect(keeper.of("openMarket")).toHaveLength(1);
-    const ticksBefore = keeper.of("postTick").length;
+    const ticksBefore = db.tick.mock.calls.length;
     const t0 = lastLive.t;
     for (let dt = 2_000; dt <= 32_000; dt += 2_000) {
       row = goneRow(t0 + dt);
@@ -202,7 +192,7 @@ describe("market service: Abschluss und Aufräumen", () => {
     expect(keeper.of("voidMarket")[0]!.args).toEqual([id, "data_gap"]);
     expect(keeper.of("resolve")).toHaveLength(0);
     expect(keeper.of("crankClaims")).toHaveLength(1);
-    expect(keeper.of("postTick").length).toBe(ticksBefore); // keine Ticks für ein Battle ohne Scores/nach der Entscheidung
+    expect(db.tick.mock.calls.length).toBe(ticksBefore); // keine Ticks für ein Battle ohne Scores/nach der Entscheidung
     expect(db.updateRatings).not.toHaveBeenCalled();
     expect(db.battle).toHaveBeenLastCalledWith(expect.objectContaining({ battleId: id, status: "void", voidReason: "data_gap" }));
     expect(svc.summaries()).toHaveLength(0);
@@ -229,7 +219,7 @@ describe("market service: Abschluss und Aufräumen", () => {
     }
     const keeper = new FailingKeeper();
     const db = fakeDb();
-    const svc = startMarketService({ keeper, db, l0: 1_000_000_000n });
+    const svc = startMarketService(deps(keeper, db));
     const statuses: string[] = [];
     svc.events.on("market", (m) => statuses.push(m.status));
     await replay([...rows, { ...rows[rows.length - 1]!, t: rows[rows.length - 1]!.t + 20_000 }]);
@@ -254,7 +244,7 @@ describe("market service: Abschluss und Aufräumen", () => {
     }
     const keeper = new VoidingKeeper();
     const db = fakeDb();
-    const svc = startMarketService({ keeper, db, l0: 1_000_000_000n });
+    const svc = startMarketService(deps(keeper, db));
     await replay([...rows, { ...rows[rows.length - 1]!, t: rows[rows.length - 1]!.t + 20_000 }]);
     expect(keeper.of("crankClaims")).toHaveLength(1);
     expect(db.updateRatings).not.toHaveBeenCalled();
@@ -265,7 +255,7 @@ describe("market service: Abschluss und Aufräumen", () => {
   it("Sicherheitsnetz: entschiedenes Battle ohne `closed` fliegt nach 2 min Stille aus dem Snapshot", async () => {
     const keeper = new RecordingKeeper();
     const db = fakeDb();
-    const svc = startMarketService({ keeper, db, l0: 1_000_000_000n });
+    const svc = startMarketService(deps(keeper, db));
     const removed: string[] = [];
     svc.events.on("removed", (b) => removed.push(b));
     await replay(live);
@@ -277,6 +267,62 @@ describe("market service: Abschluss und Aufräumen", () => {
     await vi.advanceTimersByTimeAsync(125_000);
     expect(removed).toEqual([id]);
     expect(svc.summaries()).toHaveLength(0);
+    svc.stop();
+  });
+});
+
+// ---- Pull-Oracle (PLAN.md §13): signierter Tick nur für offene, unpausierte, unentschiedene Märkte
+describe("market service: signierter Tick", () => {
+  const rows = loadFixture("normal_result");
+  const id = "7681420848466725640";
+
+  it("liefert den aktuellen Spiegel-Tick, signiert mit dem Keeper-Key; unbekannter Markt und entschiedener Markt werden verweigert", async () => {
+    const keeper = new RecordingKeeper();
+    const db = fakeDb();
+    const svc = startMarketService(deps(keeper, db));
+    expect(svc.signedTick("nope")).toEqual({ ok: false, reason: "unknown_market" });
+    await replay(rows.slice(0, 30));
+    const snap = svc.markets().find((m) => m.battleId === id)!;
+    expect(snap.status).toBe("open");
+    const r = svc.signedTick(id);
+    expect(r.ok).toBe(true);
+    if (!r.ok) throw new Error("unreachable");
+    expect(r.signed.tick.battleId).toBe(BigInt(id));
+    expect(Number(r.signed.tick.tickId)).toBe(snap.tickId);
+    expect(r.signed.tick.pModelBps).toBe(snap.pModelBps);
+    expect(r.signed.tick.tauS).toBe(snap.tauS);
+    expect(r.signed.tick.issuedTs).toBe(Math.floor(Date.now() / 1000)); // Fake-Timer: Uhr steht auf der Fixture-Zeit
+    expect(verifyTick(r.signed)).toBe(true);
+    expect(Buffer.from(r.signed.signer)).toEqual(Buffer.from(TICK_SIGNER.publicKey.toBytes()));
+    // Battle zu Ende und entschieden ⇒ kein Tick mehr
+    await replay([...rows.slice(30), { ...rows[rows.length - 1]!, t: rows[rows.length - 1]!.t + 20_000 }]);
+    expect(svc.signedTick(id)).toEqual({ ok: false, reason: "unknown_market" }); // entfernt nach dem Settlement
+    svc.stop();
+  });
+
+  it("Oracle-Lücke: 10 s ohne neuen Tick ⇒ kein signierter Tick, obwohl der Markt offen bleibt", async () => {
+    const keeper = new RecordingKeeper();
+    const db = fakeDb();
+    const svc = startMarketService(deps(keeper, db));
+    await replay(rows.slice(0, 30));
+    expect(svc.signedTick(id).ok).toBe(true);
+    vi.setSystemTime(rows[29]!.t + 10_001);
+    expect(svc.signedTick(id)).toEqual({ ok: false, reason: "not_tradable" });
+    svc.stop();
+  });
+
+  it("τ < 8 s: Markt pausiert, kein Tick wird signiert", async () => {
+    const keeper = new RecordingKeeper();
+    const db = fakeDb();
+    const svc = startMarketService(deps(keeper, db));
+    // bis kurz vor Ende laufen lassen: die letzte Live-Zeile mit τ < 8
+    const endOf = (r: Row) => Number(r.linkMic?.battle_settings?.start_time_ms ?? 0) + Number(r.linkMic?.battle_settings?.duration ?? 301) * 1000;
+    const lastLow = rows.findIndex((r) => r.linkMic?.battle_settings?.start_time_ms && r.t > endOf(r) - 7_000 && r.t < endOf(r));
+    expect(lastLow).toBeGreaterThan(0);
+    await replay(rows.slice(0, lastLow + 1));
+    const snap = svc.markets().find((m) => m.battleId === id)!;
+    expect(snap.status).toBe("suspended");
+    expect(svc.signedTick(id)).toEqual({ ok: false, reason: "not_tradable" });
     svc.stop();
   });
 });

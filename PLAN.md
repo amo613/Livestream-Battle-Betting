@@ -336,13 +336,85 @@ Lebenszyklus-Fix (08.09.2026, nach dem Befund „nur 10 bis 12 Märkte, 24 von 3
 statt 45 s; Service entfernt Battles nach `closed` mit `removed` als letzter Nachricht und räumt nach 2 min Inaktivität;
 Keeper zählt fremde offene Märkte mit gegen den Deckel, crankt über `finalized_ts` mit höchstens 3 Versuchen, liest
 „bereits finalisiert“ von der Chain statt einen Magic-String weiterzureichen, zählt RPC je Key und Methode und wartet beim
-Herunterfahren auf laufende Auflösungen. Offen danach: Deckel nach laufenden Battles statt Rooms, `MAX_TRACKED`, und der
-Tick-Takt (15 s) erst, wenn die RPC-Zähler das nötig zeigen.
+Herunterfahren auf laufende Auflösungen. Offen danach: Deckel nach laufenden Battles statt Rooms, `MAX_TRACKED`. Die
+RPC-Zähler haben gezeigt, dass Ticks 54 % aller Aufrufe sind; statt den Tick-Takt zu strecken kommt der Pull-Oracle (§13).
 
 Entschieden: Alchemy nicht einsetzen (kein `getProgramAccounts`, 30 Mio CU/Monat reichen nur für Tage an Ticks). Arcjet bleibt
 (Free-Plan); Rate-Limits sind in-app nachbaubar, `shield` wird nicht nachgebaut. Neon bleibt, solange Compute und Transfer im
 Rahmen sind. Sybil-Regeln fürs Leaderboard erst, wenn es Preise gibt. Vor Echtgeld: Keeper-Key (`SOLANA_PAYER_SECRET_KEY`,
 zugleich Upgrade-Authority) trennen und in einen Signer-Dienst (Turnkey oder Privy Server Wallets), Authority offline.
 
-## 13. Quellen (Details in den Recherche-Notizen vom 2026-09-03/04)
+## 13. Pull-Oracle: signierte Ticks statt Dauer-Sendung (beschlossen 08.09.2026)
+
+**Befund.** Der Keeper trägt den Modellpreis heute per `post_tick` auf die Chain (Δp ≥ 1 Punkt oder alle 10 s je Markt).
+Gemessen bei 21 bis 23 offenen Märkten: 2,0 RPC-Aufrufe pro Sekunde insgesamt, davon 54 % Tick-Sends, 16 % Bestätigungs-Polling,
+12 % Blockhash je Settlement-Transaktion. Der Keeper wollte 2,7 Ticks pro Sekunde senden und schaffte 1,1 (Helius Free:
+1 sendTransaction pro Sekunde je Key), der Chain-Preis hinkte 10 bis 20 s hinterher. Nutzer sehen den Preis aus dem WebSocket,
+handeln aber gegen den alten Chain-Preis. Das skaliert linear mit Märkten mal Frequenz und ist ein Arbitrage-Loch gegen das Haus.
+
+**Prinzip.** Der Preis hat zwei Anteile. Der Handelsanteil (Reserven R_A, R_B) liegt on-chain und ändert sich sofort mit jedem
+Trade, dafür braucht es keinen Tick. Der Modellanteil (Scores, τ, p_model) kommt alle 2 s aus dem Oracle; ihn trägt künftig
+nicht der Keeper alle paar Sekunden hin, sondern der Nutzer mit seiner Trade-Transaktion, signiert von der Engine. Ein Markt
+ohne Trade kostet dann null RPC. Trades wirken wie heute sofort, mit Slippage-Schutz über `min_shares_out` und `min_amount_out`.
+
+**Signierter Tick.** `SignedTick = {battle_id u64, tick_id u64, issued_ts i64 (Unix-Sekunden), tau_s u32, score_a u64,
+score_b u64, p_model_bps u16}`, Borsh-serialisiert, signiert mit dem Keeper-Key (`Config.keeper_authority`). Die Engine
+signiert den jeweils letzten Tick eines Markts auf Anfrage (`GET /api/markets/:battleId/tick`, Antwort `{tick, signature}`),
+und nur, wenn der Markt bei ihr offen ist: kein Halt (Datenlücke, Battle vorbei, Auflösung läuft), τ ≥ 8 s, Settlement
+ausstehend. Verweigert die Engine, ist kein Handel möglich. Das ist gewollt: ohne Oracle kein Preis, statt Handel zum alten Preis.
+
+**Programm.** Neue Instructions `buy_with_tick(side, gross, min_shares_out, tick: SignedTick)` und `sell_with_tick(side, shares,
+min_amount_out, tick: SignedTick)`. Die Transaktion enthält direkt davor eine Instruction des Ed25519-Programms über die
+Borsh-Bytes des Ticks. Das Programm prüft über die Instructions-Sysvar (`load_instruction_at_checked`): Programm-ID ist
+Ed25519, genau eine Signatur, Pubkey gleich `keeper_authority`, Nachricht byte-gleich mit dem Tick-Argument. Dann die Regeln:
+- Frische: `now − issued_ts ≤ 5` und `issued_ts ≤ now + 2` (Uhrabweichung). Sonst `TickExpired`.
+- Reihenfolge: `tick.tick_id ≥ market.tick_id`, sonst `StaleTick`. Ist er neuer, wird `apply_tick` wie in `post_tick`
+  ausgeführt (L(τ), p_target, Reserven, Status nach τ), dann der Trade. Ist er gleich, wurde er von einem früheren Trade schon
+  angewendet, es wird nur gehandelt. Zehn Käufer mit demselben Tick sehen denselben Modellpreis und bewegen die Reserven
+  nacheinander, wie heute.
+- `battle_id` gleich `market.battle_id`, `tau_s ≤ duration_s`, `p_model` in [1 %, 99 %], τ < 8 s ⇒ `MarketSuspended`.
+- Alles Übrige (Gebühr aus τ, Trade-Deckel, E_max, Session, Vault-Buchung) bleibt unverändert und wird aus `buy`/`sell`
+  geteilt, nicht kopiert.
+Alte `buy`/`sell` und `post_tick` bleiben ein Upgrade lang bestehen, damit offene Märkte während des Umstiegs weiterlaufen;
+sie fliegen im übernächsten Upgrade. `suspend`/`resume` bleiben als Admin-Werkzeug, der Keeper sendet sie nicht mehr.
+
+**Engine.** Keeper sendet nur noch open, resolve, void, crank (Key 1). Tick-Lanes entfallen. Der Spiegel (`mirror.ts`) wendet
+jeden Oracle-Tick lokal an, genau so, wie das Programm ihn beim nächsten Trade anwenden würde; damit ist der WebSocket-Preis
+der Preis, den ein Trade jetzt bekäme. Reconcile gegen die Chain bleibt für Trades (alle 10 s, später Account-Subscription).
+Neuer Endpunkt für signierte Ticks, Signatur mit `SOLANA_PAYER_SECRET_KEY` (Ed25519, derselbe Key wie `keeper_authority`).
+
+**Web.** Die Build-Route holt den signierten Tick server-seitig von der Engine, legt Ed25519-Instruction und `*_with_tick`
+in die Transaktion, der Nutzer signiert wie heute. Antwortet die Chain mit `TickExpired`, holt die Execute-Route einmal
+einen frischen Tick und baut neu; liegt der neue Quote innerhalb der 2 % Toleranz, geht das still durch, sonst der bestehende
+„Price moved“-Dialog. Genau ein Dialog für „Preis davongelaufen“, egal ob durch Trades oder TikTok.
+
+**Danach, ohne Programm-Änderung:** Bestätigung per `signatureSubscribe` über den Helius-WebSocket statt Polling alle 2 s;
+ein Blockhash für alle Settlement-Transaktionen 15 s geteilt; Reconcile per `accountSubscribe`. Ziel gesamt: rund 0,25 Aufrufe
+pro Sekunde statt 2,0, unabhängig von der Zahl der Märkte, ein Helius-Free-Key reicht.
+
+**Tests (Pflicht vor dem Deploy).**
+- Programm, LiteSVM: gültiger Tick ⇒ Reserven und Anteile handgerechnet wie `post_tick` + `buy`; falscher Signer, fehlende
+  Ed25519-Instruction, manipulierter `p_model` bei gültiger Signatur, abgelaufener Tick (Clock vorgestellt), Tick älter als der
+  Markt, gleicher Tick zweimal (keine zweite Re-Zentrierung), τ < 8 s, falsche `battle_id`; zehn Käufer mit einem Tick ⇒
+  steigende Preise, `min_shares_out` greift beim letzten; Sell-Pfad; Resolve/Claim danach unverändert; `post_tick` und
+  `buy_with_tick` gemischt im selben Markt.
+- Domain: Borsh-Bytes des Ticks byte-gleich zwischen TypeScript und Rust (Fixture), Signieren und Prüfen im Roundtrip.
+- Kreuzprobe: derselbe Tick und derselbe Kauf im Spiegel und in LiteSVM ⇒ identische Anteile und Reserven. Das ist der Beweis,
+  dass der angezeigte Preis der gehandelte ist.
+- Engine: Endpunkt liefert den aktuellen Tick, verweigert bei Halt, Settlement, τ < 8 s, unbekanntem Markt; Keeper sendet
+  keinen Tick mehr (RecordingKeeper); Service-Tests unverändert grün.
+- Web: Execute-Route wiederholt bei `TickExpired` genau einmal; Slippage-Dialog unverändert (bestehende Tests).
+- Devnet: `scripts/devnet-smoke.ts` um Kauf und Verkauf mit signiertem Tick erweitert; Deploy nach `DEPLOY.md`.
+- Messung: `/health`-RPC-Zähler 30 min vor und nach dem Umstieg bei ähnlicher Marktzahl, Ziel ≤ 0,3 Aufrufe pro Sekunde.
+
+**Deploy-Reihenfolge:** Programm (alte und neue Instructions), IDL-Sync, dann Engine und Web aus demselben Commit (die
+Engine sendet ab da keine Ticks, die Web-App nutzt `*_with_tick`; alte `buy`/`sell` gegen den letzten Chain-Tick laufen in
+den Minuten dazwischen weiter). Details in `DEPLOY.md`.
+
+**Stand 08.09.2026:** umgesetzt und lokal grün (33 LiteSVM-Tests inkl. Kreuzprobe, 174 Vitest). Programm-Upgrade und
+Railway-Deploy stehen aus. Ergänzung zur Planung: der Keeper sendet Settlement auf Key 1 und weicht bei 429 auf Key 2
+und 3 aus; die interne 429-Wiederholung von web3.js ist abgeschaltet. `suspend`/`resume` sendet der Keeper nicht mehr,
+ein Halt wirkt, indem die Engine keinen Tick signiert.
+
+## 14. Quellen (Details in den Recherche-Notizen vom 2026-09-03/04)
 Paradigm pm-AMM (2024) und Moallemi et al. (arXiv 2607.17428, 2026); Stern (JASA 1994); Azuro-vAMM- und Cash-out-Doku; Betfair In-Play-Verzögerung; Solana-Fees/Compute-Doku; Anchor-1.0-Notizen; Phantom-Connect-Doku; Kora (Solana Foundation); Helius Commitment Levels; GGL zu Polymarket (2025); Taylor Wessing (2026); Liveline-Repo; Design-Referenzen (Linear, Vercel Geist, Stripe, Polymarket, Kalshi, Hyperliquid, Robinhood, Twitch „Beyond Purple“, Flashscore, Sofascore); KI-Slop-Merkmale (Developers Digest 2026-04, Solo Design 2026-06, 925 Studios 2026-03).

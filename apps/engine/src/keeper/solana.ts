@@ -1,31 +1,29 @@
 // SolanaKeeper: setzt Market-Entscheidungen in Transaktionen gegen das battle-Programm um.
-// open/resolve/void werden bestätigt (Polling). Ticks werden nur gesendet: je Markt seriell, global
-// höchstens SEND_CONCURRENCY parallel, und pro Markt gewinnt immer der neueste Tick (ältere werden
-// verworfen). Ein veralteter Tick (TickNotNewer) ist harmlos: der nächste trägt den aktuellen Stand.
-// Lehre 04.09.2026: ohne Drossel antwortet Helius-Devnet bei ~50 Märkten mit 429.
-import { ComputeBudgetProgram, Connection, PublicKey, Transaction } from "@solana/web3.js";
-import { env, solanaDevnetRpcUrl, solanaDevnetRpcUrls } from "@cbm/domain/env";
-import { VOID_REASON_CODE, WINNER, createBattleProgram, marketPda, postTickIx, setHaltIx } from "@cbm/domain/program/client";
-import { createKeeperOps } from "@cbm/domain/program/keeper-ops";
+// open/resolve/void/crank werden bestätigt (Polling). Ticks sendet der Keeper seit dem Pull-Oracle (PLAN.md §13)
+// nicht mehr: der Modellpreis reist signiert mit der Trade-Transaktion des Nutzers.
+// RPC-Keys: Key 1 trägt alles (Sends und Reads); antwortet er mit 429, weicht der Send auf Key 2, dann 3 aus
+// (Entscheidung 08.09.2026). Jeder Key hat eine eigene Drossel und eine kurze Pause nach einem 429.
+import { Connection, PublicKey } from "@solana/web3.js";
+import { env, solanaDevnetRpcUrls } from "@cbm/domain/env";
+import { VOID_REASON_CODE, WINNER, createBattleProgram, marketPda } from "@cbm/domain/program/client";
+import { createKeeperOps, type KeeperOps } from "@cbm/domain/program/keeper-ops";
 import { fetchMarketsByIds, fetchMarketsByPubkeys, fetchOpenMarkets, fetchPositions, fetchVault, type PositionView } from "@cbm/domain/program/reader";
 import { MARKET_STATUS } from "@cbm/domain/program/constants";
 import { loadPayer } from "@cbm/domain/solana/payer";
 import { navPerShareE6 } from "@cbm/domain/vault/math";
 import { tauS } from "@cbm/domain/rules/market";
-import { CRANK_MAX_FAILURES, capReached, countRpc, planCrank, planSweep, rpcMethodOf, rpcStatsText, type RpcStats } from "./rules.ts";
-import type { BattleSummary, TickPayload, VoidReason } from "@cbm/domain/types";
+import { CRANK_MAX_FAILURES, acrossLanes, capReached, countRpc, isRateLimited, planCrank, planSweep, rpcMethodOf, rpcStatsText, type RpcStats } from "./rules.ts";
+import type { BattleSummary, VoidReason } from "@cbm/domain/types";
 import { recordTradesFromChain } from "@cbm/db/ingest";
 import { insertVaultSnapshot } from "@cbm/db/queries/engine";
 import * as metrics from "../oracle/metrics.ts";
 import type { ChainMarket, Keeper, SettleResult } from "./types.ts";
 
-const PRIORITY_FEE_MICROLAMPORTS = 20_000;
 const SEND_CONCURRENCY = Number(process.env.KEEPER_SEND_CONCURRENCY || 2);
-/** Mindestabstand zwischen zwei RPC-Sends (Helius-Devnet drosselt bei ~10 Anfragen/s hart). */
+/** Mindestabstand zwischen zwei Sends je Key (Helius Free: 1 sendTransaction pro Sekunde). */
 const SEND_MIN_GAP_MS = Number(process.env.KEEPER_SEND_GAP_MS || 500);
-/** Deckel gleichzeitig offener On-Chain-Märkte (Ticks skalieren linear damit). */
+/** Deckel gleichzeitig offener On-Chain-Märkte (Vault-Auslastung, Tracking-Deckel). */
 const MAX_OPEN_MARKETS = env.KEEPER_MAX_OPEN;
-const BLOCKHASH_TTL_MS = 15_000;
 const SNAPSHOT_MS = 5 * 60_000;
 /** resolve/void sind Geld: bei 429, Blockhash-Ablauf oder Timeout mehrfach versuchen (Lehre 04.09.2026: 26 von 157
  *  Resolves scheiterten einmalig, die Märkte blieben offen und banden je 400 tUSDC). */
@@ -64,10 +62,13 @@ class Semaphore {
   }
 }
 
-/** Connection mit Zähler je Key und JSON-RPC-Methode (eigenes fetch der web3.js-Connection). */
+/** Connection mit Zähler je Key und JSON-RPC-Methode (eigenes fetch der web3.js-Connection). Ohne die interne
+ *  429-Wiederholung von web3.js (bis zu 5 × auf demselben Key, 0,5 bis 8 s): ein 429 ist genau ein Aufruf, dann weicht
+ *  der Keeper auf den nächsten Key aus (Befund 08.09.2026: 5.375 Aufrufe für 1.650 echte Sends). */
 const countingConnection = (url: string, key: string, stats: RpcStats): Connection =>
   new Connection(url, {
     commitment: "confirmed",
+    disableRetryOnRateLimit: true,
     fetch: (async (info: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
       const method = rpcMethodOf(init?.body);
       try {
@@ -81,21 +82,24 @@ const countingConnection = (url: string, key: string, stats: RpcStats): Connecti
     }) as any, // web3.js typisiert fetch über node-fetch, zur Laufzeit ist es globalThis.fetch
   });
 
+interface Lane {
+  key: string;
+  connection: Connection;
+  ops: KeeperOps;
+  sem: Semaphore;
+}
+
 export class SolanaKeeper implements Keeper {
   private readonly rpcStats: RpcStats = {};
-  private readonly connection = countingConnection(solanaDevnetRpcUrl(), "key1", this.rpcStats);
   private readonly payer = loadPayer();
+  /** Key 1 zuerst; bei 429 der nächste. Reads laufen immer über Key 1. */
+  private readonly lanes: Lane[] = solanaDevnetRpcUrls().map((url, i) => {
+    const connection = countingConnection(url, `key${i + 1}`, this.rpcStats);
+    const program = createBattleProgram(connection, this.payer);
+    return { key: `key${i + 1}`, connection, ops: createKeeperOps(connection, program, this.payer, new PublicKey(env.TEST_USDC_MINT!)), sem: new Semaphore(SEND_CONCURRENCY, SEND_MIN_GAP_MS) };
+  });
+  private readonly connection = this.lanes[0]!.connection;
   private readonly program = createBattleProgram(this.connection, this.payer);
-  private readonly ops = createKeeperOps(this.connection, this.program, this.payer, new PublicKey(env.TEST_USDC_MINT!));
-  private readonly chains = new Map<string, Promise<void>>();
-  private readonly latestTick = new Map<string, TickPayload>();
-  /** Tick-/Halt-Sends rotieren über alle RPC-Keys; jeder Key hat sein eigenes Limit und seine eigene Drossel. */
-  private readonly lanes = solanaDevnetRpcUrls().map((url, i) => ({ connection: i === 0 ? this.connection : countingConnection(url, `key${i + 1}`, this.rpcStats), sem: new Semaphore(SEND_CONCURRENCY, SEND_MIN_GAP_MS) }));
-  private lane = 0;
-  /** open/resolve/void/crank gehen über den primären Key und teilen sich dessen Drossel mit den Ticks. */
-  private get sem() {
-    return this.lanes[0]!.sem;
-  }
   private readonly openMarkets = new Set<string>();
   /** offene Märkte anderer Prozesse laut letztem Sweep (Redeploy-Überlappung): zählen mit gegen den Deckel */
   private foreignOpen = 0;
@@ -103,7 +107,6 @@ export class SolanaKeeper implements Keeper {
   private readonly inFlight = new Set<Promise<unknown>>();
   private readonly crankFailures = new Map<string, number>();
   private cranking = false;
-  private blockhash: { value: string; at: number } | null = null;
   private readonly snapshotTimer: NodeJS.Timeout;
   private staleTimer: NodeJS.Timeout | null = null;
   private sweeping = false;
@@ -112,7 +115,7 @@ export class SolanaKeeper implements Keeper {
 
   constructor() {
     if (!env.TEST_USDC_MINT) throw new Error("TEST_USDC_MINT fehlt");
-    console.log(`[keeper] solana · ${this.payer.publicKey.toBase58()} · ${this.lanes.length} RPC-Keys · concurrency ${SEND_CONCURRENCY}/Key · gap ${SEND_MIN_GAP_MS} ms · max open ${MAX_OPEN_MARKETS}`);
+    console.log(`[keeper] solana · ${this.payer.publicKey.toBase58()} · ${this.lanes.length} RPC-Keys (Key 1, bei 429 weiter) · concurrency ${SEND_CONCURRENCY}/Key · gap ${SEND_MIN_GAP_MS} ms · max open ${MAX_OPEN_MARKETS}`);
     this.snapshotTimer = setInterval(() => void this.snapshotVault(), SNAPSHOT_MS);
     this.ready = this.voidStaleMarkets().then(() => {
       this.staleTimer = setInterval(() => void this.voidStaleMarkets().then(() => this.crankUnclaimed()), STALE_SWEEP_MS);
@@ -138,8 +141,8 @@ export class SolanaKeeper implements Keeper {
       await Promise.allSettled(
         stale.map(async (m) => {
           try {
-            await this.sem.run(() => this.ops.voidMarket(m.battleId, VOID_REASON_CODE.unreachable));
-            await this.recordClaims(await this.sem.run(() => this.ops.crankClaims(m.battleId)));
+            await this.send((ops) => ops.voidMarket(m.battleId, VOID_REASON_CODE.unreachable));
+            await this.recordClaims(await this.send((ops) => ops.crankClaims(m.battleId)));
             metrics.inc("keeper_void_stale");
           } catch (e: any) {
             console.warn(`[keeper] stale void ${m.battleId}: ${firstLine(e)}`);
@@ -178,7 +181,7 @@ export class SolanaKeeper implements Keeper {
         const id = m.battleId.toString();
         if (this.crankFailures.get(id) === CRANK_MAX_FAILURES) console.warn(`[keeper] crank ${id}: letzter Versuch, danach aufgegeben`);
         try {
-          await this.recordClaims(await this.sem.run(() => this.ops.crankClaims(m.battleId, byMarket.get(m.pubkey))));
+          await this.recordClaims(await this.send((ops) => ops.crankClaims(m.battleId, byMarket.get(m.pubkey))));
           metrics.inc("keeper_crank_sweep");
         } catch (e: any) {
           console.warn(`[keeper] crank sweep ${id}: ${firstLine(e)}`);
@@ -196,7 +199,29 @@ export class SolanaKeeper implements Keeper {
     if (this.staleTimer) clearInterval(this.staleTimer);
   }
 
-  /** Bis zu SETTLE_ATTEMPTS Versuche. „MarketFinalized“ heißt: ein früherer Versuch ist doch gelandet. */
+  /** Ein Send: Key 1, bei 429 der nächste Key (Pause für den gedrosselten); andere Fehler gehen sofort nach oben. */
+  private send<T>(job: (ops: KeeperOps) => Promise<T>): Promise<T> {
+    return acrossLanes(
+      this.lanes,
+      (lane) =>
+        lane.sem.run(async () => {
+          try {
+            return await job(lane.ops);
+          } catch (e) {
+            // Pause setzen, BEVOR die Drossel den nächsten wartenden Send freigibt (sonst startet er in den 429 hinein)
+            if (isRateLimited(e)) lane.sem.pause(RATE_LIMIT_PAUSE_MS);
+            throw e;
+          }
+        }),
+      isRateLimited,
+      (lane) => {
+        metrics.inc("rpc_429");
+        console.warn(`[keeper] ${lane.key} 429, weiche auf den nächsten Key aus`);
+      },
+    );
+  }
+
+  /** Bis zu SETTLE_ATTEMPTS Versuche über alle Keys. „MarketFinalized“ heißt: ein früherer Versuch ist doch gelandet. */
   /** null: der Markt war schon abgeschlossen (ein früherer Versuch ist gelandet); der Aufrufer liest dann den Chain-Stand. */
   private async withRetry(what: string, battleId: string, job: () => Promise<string>): Promise<string | null> {
     let last: unknown;
@@ -227,44 +252,6 @@ export class SolanaKeeper implements Keeper {
     }
   }
 
-  private enqueue(battleId: string, job: () => Promise<void>): Promise<void> {
-    const prev = this.chains.get(battleId) ?? Promise.resolve();
-    const next = prev.then(job, job);
-    this.chains.set(battleId, next);
-    return next;
-  }
-
-  private async recentBlockhash(): Promise<string> {
-    if (!this.blockhash || Date.now() - this.blockhash.at > BLOCKHASH_TTL_MS) {
-      const { blockhash } = await this.connection.getLatestBlockhash("confirmed");
-      this.blockhash = { value: blockhash, at: Date.now() };
-    }
-    return this.blockhash.value;
-  }
-
-  /** Senden ohne Bestätigung und ohne Preflight (ein Fehler zeigt sich am nächsten Tick). Bei mehreren Keys bleiben
-   *  Ticks und Halts auf den Keys ab 2, damit open/resolve/void/crank auf Key 1 nie hinter Ticks warten
-   *  (Befund 05.09.2026: Auflösung kam 1:44 nach dem Ergebnis, weil sie in der Tick-Warteschlange stand). */
-  private sendUnconfirmed(ixs: Parameters<Transaction["add"]>): Promise<string> {
-    const tickLanes = this.lanes.length > 1 ? this.lanes.slice(1) : this.lanes;
-    const lane = tickLanes[this.lane++ % tickLanes.length]!;
-    return lane.sem.run(async () => {
-      const tx = new Transaction().add(ComputeBudgetProgram.setComputeUnitPrice({ microLamports: PRIORITY_FEE_MICROLAMPORTS }), ...ixs);
-      tx.recentBlockhash = await this.recentBlockhash();
-      tx.feePayer = this.payer.publicKey;
-      tx.sign(this.payer);
-      try {
-        return await lane.connection.sendRawTransaction(tx.serialize(), { skipPreflight: true, maxRetries: 1 });
-      } catch (e) {
-        if (firstLine(e).includes("429")) {
-          metrics.inc("rpc_429");
-          lane.sem.pause(RATE_LIMIT_PAUSE_MS);
-        }
-        throw e;
-      }
-    });
-  }
-
   fetchMarkets(battleIds: string[]): Promise<ChainMarket[]> {
     return fetchMarketsByIds(this.connection, this.program, battleIds.map(BigInt));
   }
@@ -279,8 +266,8 @@ export class SolanaKeeper implements Keeper {
     const battleId = BigInt(battle.battleId);
     const now = Date.now();
     const startMs = battle.startMs ?? now;
-    const sig = await this.sem.run(() =>
-      this.ops.openMarket({
+    const sig = await this.send((ops) =>
+      ops.openMarket({
         battleId,
         creatorA: BigInt(battle.creatorA.userId),
         creatorB: BigInt(battle.creatorB.userId),
@@ -297,44 +284,6 @@ export class SolanaKeeper implements Keeper {
     metrics.inc("keeper_open");
     console.log(`[keeper] open ${battle.battleId} @${battle.creatorA.displayId} vs @${battle.creatorB.displayId} p0 ${p0Bps} ${sig.slice(0, 12)}…`);
     return marketPda(battleId).toBase58();
-  }
-
-  postTick(battleId: string, tick: TickPayload): Promise<void> {
-    this.latestTick.set(battleId, tick);
-    return this.enqueue(battleId, async () => {
-      const latest = this.latestTick.get(battleId);
-      if (!latest || latest.tickId !== tick.tickId) {
-        metrics.inc("keeper_tick_coalesced");
-        return; // ein neuerer Tick übernimmt
-      }
-      this.latestTick.delete(battleId);
-      const ix = await postTickIx(this.program, this.payer.publicKey, BigInt(battleId), {
-        scoreA: latest.scoreA,
-        scoreB: latest.scoreB,
-        tauS: latest.tauS,
-        pModelBps: latest.pModelBps,
-        tickId: latest.tickId,
-      });
-      await this.sendUnconfirmed([ix]);
-      metrics.inc("keeper_tick");
-    });
-  }
-
-  suspend(battleId: string): Promise<void> {
-    return this.halt(battleId, true);
-  }
-
-  resume(battleId: string): Promise<void> {
-    return this.halt(battleId, false);
-  }
-
-  /** Halt-Zustand entscheidet über Handelbarkeit: nicht fire-and-forget wie Ticks, sondern mit Wiederholung. */
-  private halt(battleId: string, halted: boolean): Promise<void> {
-    return this.enqueue(battleId, async () => {
-      const ix = await setHaltIx(this.program, this.payer.publicKey, BigInt(battleId), halted);
-      await this.withRetry(halted ? "suspend" : "resume", battleId, () => this.sendUnconfirmed([ix]));
-      metrics.inc(halted ? "keeper_suspend" : "keeper_resume");
-    });
   }
 
   /** Der Markt bleibt bis zum Abschluss in openMarkets, damit der Sweep ihn nicht parallel voidet. */
@@ -365,11 +314,9 @@ export class SolanaKeeper implements Keeper {
   }
 
   private async resolveInner(battleId: string, winner: "A" | "B", scoreA: number, scoreB: number, endMs: number): Promise<SettleResult> {
-    this.latestTick.delete(battleId);
-    await this.enqueue(battleId, async () => {});
     try {
       const signature = await this.withRetry("resolve", battleId, () =>
-        this.sem.run(() => this.ops.resolve(BigInt(battleId), winner === "A" ? WINNER.A : WINNER.B, BigInt(scoreA), BigInt(scoreB), endMs)),
+        this.send((ops) => ops.resolve(BigInt(battleId), winner === "A" ? WINNER.A : WINNER.B, BigInt(scoreA), BigInt(scoreB), endMs)),
       );
       if (signature === null) return await this.settledOnChain(battleId);
       metrics.inc("keeper_resolve");
@@ -392,10 +339,8 @@ export class SolanaKeeper implements Keeper {
   }
 
   private async voidInner(battleId: string, reason: VoidReason): Promise<string | null> {
-    this.latestTick.delete(battleId);
-    await this.enqueue(battleId, async () => {});
     try {
-      const sig = await this.withRetry("void", battleId, () => this.sem.run(() => this.ops.voidMarket(BigInt(battleId), VOID_REASON_CODE[reason] ?? 0)));
+      const sig = await this.withRetry("void", battleId, () => this.send((ops) => ops.voidMarket(BigInt(battleId), VOID_REASON_CODE[reason] ?? 0)));
       if (sig !== null) {
         metrics.inc("keeper_void");
         console.log(`[keeper] void ${battleId} ${reason} ${sig.slice(0, 12)}…`);
@@ -407,7 +352,7 @@ export class SolanaKeeper implements Keeper {
   }
 
   async crankClaims(battleId: string): Promise<void> {
-    const sigs = await this.sem.run(() => this.ops.crankClaims(BigInt(battleId)));
+    const sigs = await this.send((ops) => ops.crankClaims(BigInt(battleId)));
     metrics.inc("keeper_crank", sigs.length);
     if (sigs.length) console.log(`[keeper] crank ${battleId} ${sigs.length} tx`);
     await this.recordClaims(sigs);

@@ -7,7 +7,8 @@ import { env, solanaDevnetRpcUrl } from '../packages/domain/src/env.ts';
 import { MARKET_L0_E6, SIDE, createBattleProgram, fromE6, marketPda } from '../packages/domain/src/program/client.ts';
 import { createKeeperOps } from '../packages/domain/src/program/keeper-ops.ts';
 import { fetchMarket, fetchPositions, fetchSession } from '../packages/domain/src/program/reader.ts';
-import { buildBuy, buildCreateSession, buildRevokeSession, buildSell } from '../packages/domain/src/program/tx.ts';
+import { signTick } from '../packages/domain/src/program/signed-tick.ts';
+import { buildBuyWithTick, buildCreateSession, buildRevokeSession, buildSellWithTick } from '../packages/domain/src/program/tx.ts';
 import { confirmByPolling, sendAndConfirmByPolling } from '../packages/domain/src/solana/confirm.ts';
 import { loadPayer } from '../packages/domain/src/solana/payer.ts';
 
@@ -50,7 +51,9 @@ const main = async () => {
 
   // 2) Kauf per Session-Key: build → partialSign(sessionKey) → execute (kein Owner nötig)
   const m = (await fetchMarket(program, battleId))!;
-  const b = await buildBuy(ctx, { owner: user.publicKey, sessionKey: sessionKey.publicKey, battleId, side: SIDE.A, tickId: m.tickId }, 50n * 1_000_000n, 0n);
+  // Pull-Oracle (PLAN.md §13): signierter Tick vom Keeper-Key, wie ihn die Engine liefern würde
+  const nextTick = (tauS: number, tickId: bigint) => signTick({ battleId, tickId, issuedTs: Math.floor(Date.now() / 1000), tauS, scoreA: 8_000n, scoreB: 4_000n, pModelBps: 8_000 }, payer.secretKey);
+  const b = await buildBuyWithTick(ctx, { owner: user.publicKey, sessionKey: sessionKey.publicKey, battleId, side: SIDE.A }, 50n * 1_000_000n, 0n, nextTick(240, m.tickId + 1n));
   const bTx = Transaction.from(Buffer.from(b.transaction, 'base64'));
   bTx.partialSign(sessionKey);
   const bSig = await connection.sendRawTransaction(bTx.serialize());
@@ -59,7 +62,7 @@ const main = async () => {
   t(`buy via session: shares_a ${fromE6(pos[0]!.sharesA)} · fee payer war ${bTx.feePayer?.toBase58() === sessionKey.publicKey.toBase58() ? 'Session-Key' : 'FALSCH'}`);
 
   // 3) Verkauf per Session-Key
-  const s = await buildSell(ctx, { owner: user.publicKey, sessionKey: sessionKey.publicKey, battleId, side: SIDE.A, tickId: m.tickId }, pos[0]!.sharesA, 0n);
+  const s = await buildSellWithTick(ctx, { owner: user.publicKey, sessionKey: sessionKey.publicKey, battleId, side: SIDE.A }, pos[0]!.sharesA, 0n, nextTick(230, m.tickId + 2n));
   const sTx = Transaction.from(Buffer.from(s.transaction, 'base64'));
   sTx.partialSign(sessionKey);
   const sSig = await connection.sendRawTransaction(sTx.serialize());

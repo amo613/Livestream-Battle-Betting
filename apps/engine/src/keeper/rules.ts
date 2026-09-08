@@ -44,6 +44,28 @@ export const planCrank = <M extends MarketClock>(markets: M[], failures: Map<str
   return due;
 };
 
+/** 429 von Helius/Alchemy: web3.js wirft „429 Too Many Requests“, Helius auch JSON-RPC -32429 „rate limited“. */
+export const isRateLimited = (e: unknown): boolean => /429|rate limited/i.test(String((e as { message?: string })?.message ?? e));
+
+/**
+ * Ein Send über die Keys der Reihe nach: der erste Key, der nicht drosselt, gewinnt. Nur 429 führt zum nächsten Key
+ * (mit `onRateLimited` für Zähler und Pause); jeder andere Fehler geht sofort nach oben, denn eine Wiederholung auf
+ * einem anderen Key würde eine gelandete Transaktion doppelt senden. Drosseln alle Keys, fliegt der letzte 429.
+ */
+export const acrossLanes = async <L, T>(lanes: L[], job: (lane: L) => Promise<T>, rateLimited: (e: unknown) => boolean, onRateLimited?: (lane: L) => void): Promise<T> => {
+  let last: unknown;
+  for (const lane of lanes) {
+    try {
+      return await job(lane);
+    } catch (e) {
+      if (!rateLimited(e)) throw e;
+      onRateLimited?.(lane);
+      last = e;
+    }
+  }
+  throw last;
+};
+
 /** Deckel: eigene offene Märkte plus fremde offene (anderer Prozess, Redeploy-Überlappung), beide zählen. */
 export const capReached = (owned: number, foreign: number, max: number): boolean => owned + foreign >= max;
 

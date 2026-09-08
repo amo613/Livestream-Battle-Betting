@@ -74,7 +74,7 @@ der minimale Code, der funktioniert.
   `PRIVY_APP_SECRET`, `ARCJET_KEY`, `ARCJET_ENV`, `SOLANA_DEVNET_RPC_URL`, `SOLANA_DEVNET_RPC_URL_2`,
   `SOLANA_DEVNET_RPC_URL_3`, `SOLANA_DEVNET_RPC_URL_4`, `SOLANA_PAYER_SECRET_KEY`, `SOLANA_PAYER_PUBKEY`, `TEST_USDC_MINT`, `DATABASE_URL`,
   `TIKTOK_RELAY_KEY`, auf der Railway-Engine zusätzlich `TIKTOK_FEED_RELAY_URL`).
-- RPC-Keys sind getrennt: Key 1, 2 und 3 gehören dem Keeper (Key 1 Settlement, 2 und 3 Ticks), Key 4 exklusiv der
+- RPC-Keys sind getrennt: Key 1, 2 und 3 gehören dem Keeper (Key 1 alles, 2 und 3 nur als Ausweich bei 429), Key 4 exklusiv der
   Web-App für Nutzer-Transaktionen (`solanaDevnetTxRpcUrl()`). Nie mischen, jeder Key hat sein Limit.
   Markt-Deckel `KEEPER_MAX_OPEN` (Railway: 28; bei 30 kamen zu oft 429), Tracking-Deckel = Markt-Deckel + 10.
 - Web-App lokal auf Port 3200, Engine (WebSocket + History-Route, keine UI) auf 3210. Privy Allowed Origins: `http://localhost:3200`
@@ -85,7 +85,7 @@ der minimale Code, der funktioniert.
 - Programm auf Devnet `GTaeCsKK4YUYvUngrBuDjReAPhe1Kp9hAS71iYH8v4CB`, tUSDC-Mint in `TEST_USDC_MINT`,
   LP-Vault befüllt. `data/` legt die Engine beim Start selbst an (Events und kompakte Score-Verläufe in
   `data/scores/`); die Aufzeichnungen bis 05.09.2026 sind nach dem Modell-Fit gelöscht worden.
-- Der Keeper rotiert Sends über die Helius-Keys 1 bis 3 (`SOLANA_DEVNET_RPC_URL`, `_2`, `_3`), deckelt gleichzeitig
+- Der Keeper sendet Settlement über Key 1 und weicht bei 429 auf Key 2 und 3 aus (`SOLANA_DEVNET_RPC_URL`, `_2`, `_3`), deckelt gleichzeitig
   offene On-Chain-Märkte (`KEEPER_MAX_OPEN`, Default 20; eigene plus fremde offene laut letztem Sweep, damit ein
   Redeploy nicht doppelt öffnet), wiederholt resolve/void bis zu 3× (Fallback: void; „bereits finalisiert“ liest den
   Chain-Stand, Signatur dann `null`) und voidet beim Start sowie alle 2 min verwaiste Märkte (on-chain offen, hier
@@ -108,14 +108,21 @@ der minimale Code, der funktioniert.
   zählt erst, wenn er abgeschlossen ist und keine Auszahlung mehr aussteht.
 - Keeper-Nachlauf alle 2 min: verwaiste offene Märkte voiden (Status-Filter im `getProgramAccounts`, nie alle Märkte),
   danach abgeschlossene Märkte mit noch offenen Positionen erneut cranken (fällig ab `finalized_ts` + 60 s, höchstens
-  3 Versuche je Markt, kein zweiter Durchlauf parallel). Settlement-Sends laufen auf Key 1, Ticks und Halts auf Key 2
-  und 3, damit die Auflösung nie hinter Ticks wartet.
+  3 Versuche je Markt, kein zweiter Durchlauf parallel). Tick- und Halt-Sends gibt es seit dem Pull-Oracle nicht mehr.
 - Ops-Bot (Telegram, `apps/engine/src/ops`): Alerts mit Entwarnung, `/health`, `/markets`, `/keeper`; nur der Chat aus
   `TELEGRAM_CHAT_ID`. Creator-Datenbank (`apps/web/lib/creators.ts`, `/c/<handle>`, `/creators`, Suche in der Leiste):
   Schlüssel TikTok-User-ID, Profil aus `api-live/user/room` (domain/tiktok/profile.ts), Bilanz aus `battles`.
   Leaderboard mit Woche/Gesamt und Serie (`domain/rules/ranking.ts`); Portfolio zeigt „awaiting payout“ 2 min lang.
 - WS: pro Tick nur der letzte Verlaufspunkt (`history`/`priceHistory` mit einem Element), der Client hängt an;
   volle Verläufe im Snapshot und über `/api/battles/:id/history`.
+- Pull-Oracle (08.09.2026, PLAN.md §13): der Keeper postet keine Ticks und Halts mehr. Die Engine signiert den aktuellen
+  Tick auf Anfrage (`GET /api/markets/:id/tick`, `domain/program/signed-tick.ts`, Signer = Keeper-Key), die Web-Build-Route
+  legt Ed25519-Instruction plus `buy_with_tick`/`sell_with_tick` in die Transaktion (`ENGINE_URL`), das Programm prüft
+  Signatur, Frische (5 s) und tick_id und wendet den Tick wie `post_tick` an. Der Spiegel projiziert den aktuellen Tick
+  auf den Chain-Stand (`mirror.ts`), die Quote in der Route nutzt dieselbe Regel (`domain/program/projection.ts`);
+  Kreuzprobe in `tests/battle`. Abgelaufener Tick ⇒ die Web-App holt einmal frisch (`execute.ts`). Settlement-Sends
+  laufen auf Key 1, bei 429 auf Key 2 und 3 (`keeper/rules.ts` `acrossLanes`), web3.js-Retry bei 429 ist aus.
+  `buy`/`sell`/`post_tick` bleiben ein Upgrade lang für den Umstieg.
 
 ## Tests sind Pflicht, nicht Kür
 - Jede Formel und jede Regel in `packages/domain` hat einen Test mit handgerechneten Erwartungswerten

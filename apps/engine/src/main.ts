@@ -10,6 +10,9 @@ import { startMarketService } from "./market/service.ts";
 import { startServer, PORT } from "./realtime/server.ts";
 import { startOps } from "./ops/index.ts";
 import { MARKET_L0_E6 } from "@cbm/domain/program/constants";
+import { signTick } from "@cbm/domain/program/signed-tick";
+import { loadPayer } from "@cbm/domain/solana/payer";
+import { Keypair } from "@solana/web3.js";
 
 /** Ticks und Events wachsen unbegrenzt (≈1 Mio Zeilen/Tag): 30 Tage behalten (PLAN §8), täglich prüfen. */
 const RETENTION_MS = 30 * 86_400_000;
@@ -20,7 +23,9 @@ logEvent("engine_start", { regions: REGIONS.length, pages: PAGES, maxTracked: MA
 
 // KEEPER=noop erzwingt den Log-Keeper (z. B. lokale Oracle-Läufe ohne Chain).
 const keeper = process.env.KEEPER === "noop" || !process.env.SOLANA_PAYER_SECRET_KEY || !process.env.TEST_USDC_MINT ? new NoopKeeper() : new SolanaKeeper();
-const service = startMarketService({ keeper, db: dbAdapter, l0: L0 });
+// Tick-Signer = Keeper-Key (config.keeper_authority); ohne Chain-Keys ein Wegwerf-Key, damit lokale Oracle-Läufe laufen.
+const tickSigner = keeper instanceof SolanaKeeper ? loadPayer() : Keypair.generate();
+const service = startMarketService({ keeper, db: dbAdapter, l0: L0, signTick: (t) => signTick(t, tickSigner.secretKey) });
 const stopServer = startServer(service, keeper);
 const stopOps = startOps(service, keeper);
 const stopScanner = startScanner();

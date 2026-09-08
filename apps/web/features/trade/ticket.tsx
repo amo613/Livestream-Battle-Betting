@@ -99,7 +99,6 @@ export function Ticket({
           side,
           amountE6: amountE6.toString(),
           minOutE6: minOut(expected, TOLERANCE_BPS).toString(),
-          tickId: String(market.tickId),
         },
         (step) => setPhase({ step }),
       );
@@ -126,7 +125,6 @@ export function Ticket({
           side: sellSide,
           sharesE6: held.sharesE6.toString(),
           minOutE6: minOut(expected, TOLERANCE_BPS).toString(),
-          tickId: String(market.tickId),
         },
         (step) => setPhase({ step }),
       );
@@ -214,7 +212,7 @@ export function Ticket({
         )}
         <div className={styles.hint}>
           {market
-            ? `Trades price against tick #${market.tickId}. If a newer tick lands first, the program rejects and you see the new price.`
+            ? `Priced with the latest signed oracle tick (now #${market.tickId}, every 2 s) and the live pool when your trade is sent. If that ends up more than ${Number(TOLERANCE_BPS) / 100} % worse than this preview, you confirm the new price first.`
             : 'Markets open automatically once a 1v1 battle is running with enough time left.'}
         </div>
         <div className={styles.status} aria-live="polite">

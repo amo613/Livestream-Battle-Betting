@@ -1,10 +1,10 @@
 // Keeper: setzt Entscheidungen der Market-Engine in Chain-Transaktionen um (PLAN.md §5).
 // Zwei Implementierungen: SolanaKeeper (Devnet) und NoopKeeper (Betrieb ohne Chain, Tests).
 import type { MarketView } from "@cbm/domain/program/reader";
-import type { BattleSummary, TickPayload, VoidReason } from "@cbm/domain/types";
+import type { BattleSummary, VoidReason } from "@cbm/domain/types";
 
 /** Was der Spiegel von der Chain übernimmt (mirror.syncFromChain). */
-export type ChainMarket = Pick<MarketView, "battleId" | "rA" | "rB" | "l" | "sharesOutA" | "sharesOutB" | "collateralIn" | "housePaid" | "costBasisTotal" | "status" | "halted">;
+export type ChainMarket = Pick<MarketView, "battleId" | "rA" | "rB" | "l" | "tickId" | "sharesOutA" | "sharesOutB" | "collateralIn" | "housePaid" | "costBasisTotal" | "status" | "halted">;
 
 export type SettleResult = { kind: "resolved" | "voided"; signature: string | null };
 
@@ -13,9 +13,6 @@ export interface Keeper {
   fetchMarkets(battleIds: string[]): Promise<ChainMarket[]>;
   /** Markt anlegen; gibt die Market-Pubkey zurück. */
   openMarket(battle: BattleSummary, p0Bps: number, l0: bigint): Promise<string>;
-  postTick(battleId: string, tick: TickPayload): Promise<void>;
-  suspend(battleId: string): Promise<void>;
-  resume(battleId: string): Promise<void>;
   /** Auflösung. `voided`: Resolve war nicht auf die Chain zu bringen, der Markt wurde stattdessen gevoidet (Refund). */
   resolve(battleId: string, winner: "A" | "B", scoreA: number, scoreB: number, endMs: number): Promise<SettleResult>;
   /** Void mit Refund; Signatur, oder null, wenn der Markt schon abgeschlossen war. */

@@ -7,7 +7,8 @@ import { env, solanaDevnetRpcUrl } from '../packages/domain/src/env.ts';
 import { MARKET_L0_E6, SIDE, createBattleProgram, fromE6 } from '../packages/domain/src/program/client.ts';
 import { createKeeperOps } from '../packages/domain/src/program/keeper-ops.ts';
 import { fetchMarket, fetchPositions, fetchVault } from '../packages/domain/src/program/reader.ts';
-import { buildBuy, buildSell } from '../packages/domain/src/program/tx.ts';
+import { signTick } from '../packages/domain/src/program/signed-tick.ts';
+import { buildBuyWithTick, buildSellWithTick } from '../packages/domain/src/program/tx.ts';
 import { sendAndConfirmByPolling } from '../packages/domain/src/solana/confirm.ts';
 import { loadPayer } from '../packages/domain/src/solana/payer.ts';
 import { marketPda } from '../packages/domain/src/program/client.ts';
@@ -41,26 +42,26 @@ const main = async () => {
   let m = (await fetchMarket(program, battleId))!;
   t(`  status ${m.status} · pool ${m.pPoolBps} bps · L ${fromE6(m.l)} · eMax ${fromE6(m.eMax)}`);
 
-  t('post_tick #1 (8000:4000, τ 240, p_model 8000)');
-  await ops.postTick(battleId, { scoreA: 8_000n, scoreB: 4_000n, tauS: 240, pModelBps: 8_000, tickId: 1n });
-  m = (await fetchMarket(program, battleId))!;
-  t(`  pool ${m.pPoolBps} bps · L ${fromE6(m.l)}`);
-
-  t('buy A 50 tUSDC (Owner signiert selbst)');
-  const buyTx = await buildBuy(ctx, { owner: payer.publicKey, sessionKey: null, battleId, side: SIDE.A, tickId: m.tickId }, 50n * 1_000_000n, 0n);
+  // Pull-Oracle (PLAN.md §13): der Tick reist signiert mit der Trade-Transaktion, der Keeper postet nichts
+  t('buy A 50 tUSDC mit signiertem Tick #1 (8000:4000, τ 240, p_model 8000; Owner signiert selbst)');
+  const tick1 = signTick({ battleId, tickId: 1n, issuedTs: Math.floor(Date.now() / 1000), tauS: 240, scoreA: 8_000n, scoreB: 4_000n, pModelBps: 8_000 }, payer.secretKey);
+  const buyTx = await buildBuyWithTick(ctx, { owner: payer.publicKey, sessionKey: null, battleId, side: SIDE.A }, 50n * 1_000_000n, 0n, tick1);
   const sig1 = await sendAndConfirmByPolling(connection, Transaction.from(Buffer.from(buyTx.transaction, 'base64')), [payer]);
   t(`  ${sig1}`);
+  m = (await fetchMarket(program, battleId))!;
+  t(`  tick ${m.tickId} · pool ${m.pPoolBps} bps · L ${fromE6(m.l)}`);
   let pos = await fetchPositions(connection, program, { owner: payer.publicKey, market: marketPda(battleId) });
-  t(`  shares_a ${fromE6(pos[0]!.sharesA)} · cost ${fromE6(pos[0]!.costBasis)}`);
+  t(`  shares_a ${fromE6(pos[0]!.sharesA)} · cost ${fromE6(pos[0]!.costBasisA)}`);
 
-  t('sell half');
-  const sellTx = await buildSell(ctx, { owner: payer.publicKey, sessionKey: null, battleId, side: SIDE.A, tickId: m.tickId }, pos[0]!.sharesA / 2n, 0n);
+  t('sell half mit signiertem Tick #2 (τ 200)');
+  const tick2 = signTick({ battleId, tickId: 2n, issuedTs: Math.floor(Date.now() / 1000), tauS: 200, scoreA: 8_500n, scoreB: 4_000n, pModelBps: 8_100 }, payer.secretKey);
+  const sellTx = await buildSellWithTick(ctx, { owner: payer.publicKey, sessionKey: null, battleId, side: SIDE.A }, pos[0]!.sharesA / 2n, 0n, tick2);
   await sendAndConfirmByPolling(connection, Transaction.from(Buffer.from(sellTx.transaction, 'base64')), [payer]);
   pos = await fetchPositions(connection, program, { owner: payer.publicKey, market: marketPda(battleId) });
   t(`  shares_a ${fromE6(pos[0]!.sharesA)}`);
 
-  t('post_tick #2 (τ 5 ⇒ suspended)');
-  await ops.postTick(battleId, { scoreA: 9_000n, scoreB: 4_100n, tauS: 5, pModelBps: 9_600, tickId: 2n });
+  t('post_tick #3 (τ 5 ⇒ suspended; Übergangspfad des Keepers)');
+  await ops.postTick(battleId, { scoreA: 9_000n, scoreB: 4_100n, tauS: 5, pModelBps: 9_600, tickId: 3n });
   m = (await fetchMarket(program, battleId))!;
   t(`  status ${m.status}`);
 
