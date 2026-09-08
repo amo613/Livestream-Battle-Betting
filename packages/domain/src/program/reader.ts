@@ -95,13 +95,20 @@ export const fetchMarketsByPubkeys = async (connection: Connection, program: Bat
 };
 
 /** Alle on-chain offenen/pausierten Märkte (Status 0/1). */
+/** Byte-Offset von Market.status: 8 Discriminator + battle_id, creator_a, creator_b (je u64). Markt-Konten werden nie
+ *  geschlossen; ohne Filter käme jeder je geöffnete Markt zurück (Befund 06.09.2026: 720 × alle Konten am Tag). */
+export const MARKET_STATUS_OFFSET = 8 + 8 + 8 + 8;
+
 export const fetchOpenMarkets = async (connection: Connection, program: BattleProgram): Promise<MarketView[]> => {
-  const accounts = await connection.getProgramAccounts(BATTLE_PROGRAM_ID, {
-    filters: [{ memcmp: { offset: 0, bytes: disc('market').toString('base64'), encoding: 'base64' as const } }],
-  });
-  return accounts
-    .map((a) => toMarketView(a.pubkey, program.coder.accounts.decode('market', a.account.data)))
-    .filter((m) => m.status === 0 || m.status === 1);
+  const byStatus = (status: number) =>
+    connection.getProgramAccounts(BATTLE_PROGRAM_ID, {
+      filters: [
+        { memcmp: { offset: 0, bytes: disc('market').toString('base64'), encoding: 'base64' as const } },
+        { memcmp: { offset: MARKET_STATUS_OFFSET, bytes: Buffer.from([status]).toString('base64'), encoding: 'base64' as const } },
+      ],
+    });
+  const [open, suspended] = await Promise.all([byStatus(0), byStatus(1)]);
+  return [...open, ...suspended].map((a) => toMarketView(a.pubkey, program.coder.accounts.decode('market', a.account.data)));
 };
 
 export interface PositionView {

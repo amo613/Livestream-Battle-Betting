@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { isScoreJump, settle, shouldOpenMarket, tauS, type SettlementFacts } from './market.ts';
+import { CLOCK_GRACE_MS, isBattleOver, isScoreJump, settle, shouldOpenMarket, tauS, type SettlementFacts } from './market.ts';
 
 const base: SettlementFacts = {
   result: null,
@@ -8,6 +8,7 @@ const base: SettlementFacts = {
   endedAt: null,
   now: 1_000_000,
   lastTickAt: 999_000,
+  closeReason: null,
   roomOffline: false,
   cutShort: false,
   battleType: 1,
@@ -42,12 +43,26 @@ describe('settle', () => {
     expect(settle({ ...base, cutShort: true, result: { h: { result: 0, score: 1 } } })).toEqual({ kind: 'void', reason: 'cut_short' });
     expect(settle({ ...base, roomOffline: true })).toEqual({ kind: 'void', reason: 'room_offline' });
     expect(settle({ ...base, roomOffline: true, result: { h: { result: 0, score: 1 } } })).toEqual({ kind: 'win', winner: 'A' });
+    // Tracker hat geschlossen: verschwunden ⇒ Datenlücke sofort, sonst kein Ergebnis; ein Ergebnis schlägt beides
+    expect(settle({ ...base, closeReason: 'gone' })).toEqual({ kind: 'void', reason: 'data_gap' });
+    expect(settle({ ...base, closeReason: 'next_battle', endedAt: 999_500 })).toEqual({ kind: 'void', reason: 'no_result' });
+    expect(settle({ ...base, closeReason: 'gone', result: { r: { result: 0, score: 9 } } })).toEqual({ kind: 'win', winner: 'B' });
+    expect(settle({ ...base, closeReason: 'room_offline', roomOffline: true })).toEqual({ kind: 'void', reason: 'room_offline' });
   });
   it('Timeouts: 60 s nach Ende ohne Ergebnis ⇒ no_result; 30 s ohne Tick im Lauf ⇒ data_gap', () => {
     expect(settle({ ...base, endedAt: 950_000 })).toEqual({ kind: 'pending' }); // 50 s her
     expect(settle({ ...base, endedAt: 939_999 })).toEqual({ kind: 'void', reason: 'no_result' }); // 60,001 s her
     expect(settle({ ...base, lastTickAt: 969_999 })).toEqual({ kind: 'void', reason: 'data_gap' });
     expect(settle({ ...base, lastTickAt: 970_001 })).toEqual({ kind: 'pending' });
+  });
+});
+
+describe('isBattleOver', () => {
+  it('Uhr: start + duration (+ Toleranz) erreicht', () => {
+    expect(isBattleOver(1_000_000, 301, 1_000_000 + 301_000 - 1)).toBe(false);
+    expect(isBattleOver(1_000_000, 301, 1_000_000 + 301_000)).toBe(true);
+    expect(isBattleOver(1_000_000, 301, 1_000_000 + 301_000 + 5_000, CLOCK_GRACE_MS)).toBe(false);
+    expect(isBattleOver(1_000_000, 301, 1_000_000 + 301_000 + CLOCK_GRACE_MS, CLOCK_GRACE_MS)).toBe(true);
   });
 });
 

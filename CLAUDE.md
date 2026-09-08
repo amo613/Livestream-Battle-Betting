@@ -85,11 +85,19 @@ der minimale Code, der funktioniert.
 - Programm auf Devnet `GTaeCsKK4YUYvUngrBuDjReAPhe1Kp9hAS71iYH8v4CB`, tUSDC-Mint in `TEST_USDC_MINT`,
   LP-Vault befüllt. `data/` legt die Engine beim Start selbst an (Events und kompakte Score-Verläufe in
   `data/scores/`); die Aufzeichnungen bis 05.09.2026 sind nach dem Modell-Fit gelöscht worden.
-- Der Keeper rotiert Sends über beide Helius-Keys (`SOLANA_DEVNET_RPC_URL`, `_2`), deckelt gleichzeitig
-  offene On-Chain-Märkte (`KEEPER_MAX_OPEN`, Default 20), wiederholt resolve/void bis zu 3× (Fallback:
-  void, das Ergebnis kommt als `{kind: resolved | voided}` zurück) und voidet beim Start sowie alle 2 min
-  verwaiste Märkte (on-chain offen, hier unbekannt UND laut Chain-Zeit seit 2 min vorbei). Nie zwei Keeper
-  parallel laufen lassen.
+- Der Keeper rotiert Sends über die Helius-Keys 1 bis 3 (`SOLANA_DEVNET_RPC_URL`, `_2`, `_3`), deckelt gleichzeitig
+  offene On-Chain-Märkte (`KEEPER_MAX_OPEN`, Default 20; eigene plus fremde offene laut letztem Sweep, damit ein
+  Redeploy nicht doppelt öffnet), wiederholt resolve/void bis zu 3× (Fallback: void; „bereits finalisiert“ liest den
+  Chain-Stand, Signatur dann `null`) und voidet beim Start sowie alle 2 min verwaiste Märkte (on-chain offen, hier
+  unbekannt UND laut Chain-Zeit seit 2 min vorbei). Regeln dafür liegen rein in `keeper/rules.ts` (getestet), RPC-Aufrufe
+  werden je Key und Methode gezählt (`/health`, Bot `/keeper`). Beim Herunterfahren wartet `drain` bis 9 s auf laufende
+  Auflösungen. Nie zwei Keeper parallel laufen lassen.
+- Battle-Lebenszyklus (08.09.2026, Ursache für „nur 10 Märkte“ und ewige „Refunded · data gap“-Zeilen): der Tracker beendet
+  ein Battle per Signal (Ergebnis, end_time, Status ≥ 2, finished), per Uhr (Start + Dauer + 10 s, Zeiten sind sticky)
+  oder per Verschwinden (30 s nicht gesehen ⇒ `data_gap`); Ergebnisfenster 60 s, Ticks nur bei gesehenem Battle. Der
+  Market-Service schließt den Spiegel vor dem Chain-Aufruf, entfernt das Battle nach `closed` (letzte Nachricht ist
+  `removed`, der Browser ignoriert spätere Pushes) und räumt als Netz nach 2 min ohne Aktivität. Regeln in
+  `domain/rules/market.ts` (`isBattleOver`, `closeReason`).
 - Programm-Stand Slot 494014351 (06.09.2026): Vault führt `open_exposure_usd` (NAV = owned − open_exposure), Position
   trägt `rent_payer` (Rent geht beim Claim-Crank an den Session-Key zurück), Sell prüft den Hausdeckel,
   Resolve prüft Winner gegen Scores, Handel schließt per Uhr bei τ < 8 s. Die Sprung-Pause (Δlead > 25 %) ist
@@ -98,9 +106,10 @@ der minimale Code, der funktioniert.
   `ticks`/`events` werden nach 30 Tagen gelöscht. Faucet-Grants werden unter Nutzer-Sperre reserviert.
   Realisierter Gewinn (Portfolio, Navi, Leaderboard) folgt EINER Regel in `domain/rules/realized.ts`: ein Markt
   zählt erst, wenn er abgeschlossen ist und keine Auszahlung mehr aussteht.
-- Keeper-Nachlauf alle 2 min: verwaiste offene Märkte voiden, danach abgeschlossene Märkte mit noch offenen
-  Positionen erneut cranken (der Crank direkt nach der Auflösung läuft nur einmal). Settlement-Sends laufen auf
-  Key 1, Ticks und Halts auf Key 2, damit die Auflösung nie hinter Ticks wartet.
+- Keeper-Nachlauf alle 2 min: verwaiste offene Märkte voiden (Status-Filter im `getProgramAccounts`, nie alle Märkte),
+  danach abgeschlossene Märkte mit noch offenen Positionen erneut cranken (fällig ab `finalized_ts` + 60 s, höchstens
+  3 Versuche je Markt, kein zweiter Durchlauf parallel). Settlement-Sends laufen auf Key 1, Ticks und Halts auf Key 2
+  und 3, damit die Auflösung nie hinter Ticks wartet.
 - Ops-Bot (Telegram, `apps/engine/src/ops`): Alerts mit Entwarnung, `/health`, `/markets`, `/keeper`; nur der Chat aus
   `TELEGRAM_CHAT_ID`. Creator-Datenbank (`apps/web/lib/creators.ts`, `/c/<handle>`, `/creators`, Suche in der Leiste):
   Schlüssel TikTok-User-ID, Profil aus `api-live/user/room` (domain/tiktok/profile.ts), Bilanz aus `battles`.

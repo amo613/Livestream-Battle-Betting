@@ -327,8 +327,17 @@ Reihenfolge und Entscheidungen:
 7. **Neue Märkte (später):** Spread und Über/Unter auf dasselbe Battle (Programm-Upgrade, Phase-2-Pfad §3.6), danach Kombis.
    Neue Kategorien (Bigo Live PK u. a.) werden erst besprochen, wenn die Basis mit Nutzern läuft; Kriterium: öffentliche
    Echtzeitdaten ohne Vertrag, Ergebnis in Minuten, viele Ereignisse pro Stunde, sichtbarer Live-Score.
-8. **Separat zu klären:** Battles-Zeilen in der DB mit `start_ms = 0` und `duration_s = 0`, obwohl die Engine die Werte hatte;
-   Ursache erst verstehen, dann fixen (betrifft heute nur `calibrate.ts`).
+8. **Geklärt (08.09.2026):** Battles-Zeilen mit `start_ms = 0` und `duration_s = 0` entstanden, weil der Tracker die Zeiten
+   bei jedem Poll aus der Antwort neu setzte und TikTok sie gegen Ende weglässt. Zeiten sind jetzt sticky (nur überschreiben,
+   wenn ein Wert kommt); `battles.duration_s` enthält die Verlängerung.
+
+Lebenszyklus-Fix (08.09.2026, nach dem Befund „nur 10 bis 12 Märkte, 24 von 38 Room-Plätzen von Zombies bis 34 h belegt,
+2 Mio TikTok-Anfragen am Tag“): Tracker beendet per Signal, Uhr (+10 s) oder Verschwinden (30 s), Ergebnisfenster 60 s
+statt 45 s; Service entfernt Battles nach `closed` mit `removed` als letzter Nachricht und räumt nach 2 min Inaktivität;
+Keeper zählt fremde offene Märkte mit gegen den Deckel, crankt über `finalized_ts` mit höchstens 3 Versuchen, liest
+„bereits finalisiert“ von der Chain statt einen Magic-String weiterzureichen, zählt RPC je Key und Methode und wartet beim
+Herunterfahren auf laufende Auflösungen. Offen danach: Deckel nach laufenden Battles statt Rooms, `MAX_TRACKED`, und der
+Tick-Takt (15 s) erst, wenn die RPC-Zähler das nötig zeigen.
 
 Entschieden: Alchemy nicht einsetzen (kein `getProgramAccounts`, 30 Mio CU/Monat reichen nur für Tage an Ticks). Arcjet bleibt
 (Free-Plan); Rate-Limits sind in-app nachbaubar, `shield` wird nicht nachgebaut. Neon bleibt, solange Compute und Transfer im

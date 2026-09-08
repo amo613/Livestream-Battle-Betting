@@ -7,11 +7,12 @@ import { ComputeBudgetProgram, Connection, PublicKey, Transaction } from "@solan
 import { env, solanaDevnetRpcUrl, solanaDevnetRpcUrls } from "@cbm/domain/env";
 import { VOID_REASON_CODE, WINNER, createBattleProgram, marketPda, postTickIx, setHaltIx } from "@cbm/domain/program/client";
 import { createKeeperOps } from "@cbm/domain/program/keeper-ops";
-import { fetchMarketsByIds, fetchMarketsByPubkeys, fetchOpenMarkets, fetchPositions, fetchVault } from "@cbm/domain/program/reader";
+import { fetchMarketsByIds, fetchMarketsByPubkeys, fetchOpenMarkets, fetchPositions, fetchVault, type PositionView } from "@cbm/domain/program/reader";
 import { MARKET_STATUS } from "@cbm/domain/program/constants";
 import { loadPayer } from "@cbm/domain/solana/payer";
 import { navPerShareE6 } from "@cbm/domain/vault/math";
 import { tauS } from "@cbm/domain/rules/market";
+import { CRANK_MAX_FAILURES, capReached, countRpc, planCrank, planSweep, rpcMethodOf, rpcStatsText, type RpcStats } from "./rules.ts";
 import type { BattleSummary, TickPayload, VoidReason } from "@cbm/domain/types";
 import { recordTradesFromChain } from "@cbm/db/ingest";
 import { insertVaultSnapshot } from "@cbm/db/queries/engine";
@@ -30,11 +31,8 @@ const SNAPSHOT_MS = 5 * 60_000;
  *  Resolves scheiterten einmalig, die Märkte blieben offen und banden je 400 tUSDC). */
 const SETTLE_ATTEMPTS = 3;
 const SETTLE_RETRY_MS = 5_000;
-/** Was trotzdem offen bleibt (Absturz, endgültig gescheiterter Void), räumt der periodische Sweep weg. */
+/** Was trotzdem offen bleibt (Absturz, endgültig gescheiterter Void), räumt der periodische Sweep weg; Regeln in rules.ts. */
 const STALE_SWEEP_MS = 2 * 60_000;
-/** Verwaist heißt: on-chain offen, hier unbekannt UND das Battle ist laut Chain-Zeit seit STALE_GRACE_MS vorbei.
- *  Die Zeitregel schützt laufende Märkte eines anderen Keeper-Prozesses (Redeploy-Überlappung, lokal + Railway). */
-const STALE_GRACE_MS = 2 * 60_000;
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const firstLine = (e: any): string => String(e?.message || e).split("\n")[0] ?? "";
@@ -66,21 +64,45 @@ class Semaphore {
   }
 }
 
+/** Connection mit Zähler je Key und JSON-RPC-Methode (eigenes fetch der web3.js-Connection). */
+const countingConnection = (url: string, key: string, stats: RpcStats): Connection =>
+  new Connection(url, {
+    commitment: "confirmed",
+    fetch: (async (info: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
+      const method = rpcMethodOf(init?.body);
+      try {
+        const res = await fetch(info, init);
+        countRpc(stats, key, method, res.status === 429 ? "429" : res.ok ? "ok" : "error");
+        return res;
+      } catch (e) {
+        countRpc(stats, key, method, "error");
+        throw e;
+      }
+    }) as any, // web3.js typisiert fetch über node-fetch, zur Laufzeit ist es globalThis.fetch
+  });
+
 export class SolanaKeeper implements Keeper {
-  private readonly connection = new Connection(solanaDevnetRpcUrl(), "confirmed");
+  private readonly rpcStats: RpcStats = {};
+  private readonly connection = countingConnection(solanaDevnetRpcUrl(), "key1", this.rpcStats);
   private readonly payer = loadPayer();
   private readonly program = createBattleProgram(this.connection, this.payer);
   private readonly ops = createKeeperOps(this.connection, this.program, this.payer, new PublicKey(env.TEST_USDC_MINT!));
   private readonly chains = new Map<string, Promise<void>>();
   private readonly latestTick = new Map<string, TickPayload>();
   /** Tick-/Halt-Sends rotieren über alle RPC-Keys; jeder Key hat sein eigenes Limit und seine eigene Drossel. */
-  private readonly lanes = solanaDevnetRpcUrls().map((url) => ({ connection: new Connection(url, "confirmed"), sem: new Semaphore(SEND_CONCURRENCY, SEND_MIN_GAP_MS) }));
+  private readonly lanes = solanaDevnetRpcUrls().map((url, i) => ({ connection: i === 0 ? this.connection : countingConnection(url, `key${i + 1}`, this.rpcStats), sem: new Semaphore(SEND_CONCURRENCY, SEND_MIN_GAP_MS) }));
   private lane = 0;
   /** open/resolve/void/crank gehen über den primären Key und teilen sich dessen Drossel mit den Ticks. */
   private get sem() {
     return this.lanes[0]!.sem;
   }
   private readonly openMarkets = new Set<string>();
+  /** offene Märkte anderer Prozesse laut letztem Sweep (Redeploy-Überlappung): zählen mit gegen den Deckel */
+  private foreignOpen = 0;
+  /** laufende resolve/void, für drain() beim Herunterfahren */
+  private readonly inFlight = new Set<Promise<unknown>>();
+  private readonly crankFailures = new Map<string, number>();
+  private cranking = false;
   private blockhash: { value: string; at: number } | null = null;
   private readonly snapshotTimer: NodeJS.Timeout;
   private staleTimer: NodeJS.Timeout | null = null;
@@ -108,9 +130,8 @@ export class SolanaKeeper implements Keeper {
     this.sweeping = true;
     try {
       const now = Date.now();
-      const stale = (await fetchOpenMarkets(this.connection, this.program)).filter(
-        (m) => !this.openMarkets.has(m.battleId.toString()) && m.startMs + m.durationS * 1000 + STALE_GRACE_MS < now,
-      );
+      const { stale, foreignOpen } = planSweep(await fetchOpenMarkets(this.connection, this.program), this.openMarkets, now);
+      this.foreignOpen = foreignOpen; // laufende Märkte eines anderen Prozesses belegen den Deckel mit
       if (!stale.length) return;
       console.log(`[keeper] ${stale.length} verwaiste offene Märkte on-chain → void`);
       // parallel durch die Drossel statt seriell: nach einem Absturz mit 20 Märkten blockierte der Sweep sonst minutenlang openMarket
@@ -138,24 +159,35 @@ export class SolanaKeeper implements Keeper {
    * lesen, deren Märkte abgeschlossen sind und deren Battle seit ≥ 1 min vorbei ist, erneut cranken.
    */
   private async crankUnclaimed() {
+    if (this.cranking) return; // kein zweiter Durchlauf parallel (doppelte Claims)
+    this.cranking = true;
     try {
       const positions = await fetchPositions(this.connection, this.program, {});
       if (!positions.length) return;
-      const marketKeys = [...new Set(positions.map((p) => p.market))].map((k) => new PublicKey(k));
-      const markets = await fetchMarketsByPubkeys(this.connection, this.program, marketKeys);
-      const due = markets.filter((m) => (m.status === MARKET_STATUS.RESOLVED || m.status === MARKET_STATUS.VOID) && m.endMs + 60_000 < Date.now());
+      const byMarket = new Map<string, PositionView[]>();
+      for (const p of positions) byMarket.set(p.market, [...(byMarket.get(p.market) ?? []), p]);
+      const keys = [...byMarket.keys()].map((k) => new PublicKey(k));
+      const markets = [];
+      for (let i = 0; i < keys.length; i += 100) markets.push(...(await fetchMarketsByPubkeys(this.connection, this.program, keys.slice(i, i + 100)))); // RPC-Limit 100 je Aufruf
+      // Fällig heißt: der letzte Crank hat die Positionen nicht geschlossen. Nach CRANK_MAX_FAILURES Versuchen wird der Markt
+      // aufgegeben (z. B. Wallet ohne tUSDC-Konto), sonst liefe das alle 2 min für immer; die Position bleibt selbst abholbar.
+      const due = planCrank(markets, this.crankFailures, Date.now());
       if (!due.length) return;
       console.log(`[keeper] ${due.length} abgeschlossene Märkte mit offenen Positionen → crank`);
       for (const m of due) {
+        const id = m.battleId.toString();
+        if (this.crankFailures.get(id) === CRANK_MAX_FAILURES) console.warn(`[keeper] crank ${id}: letzter Versuch, danach aufgegeben`);
         try {
-          await this.recordClaims(await this.sem.run(() => this.ops.crankClaims(m.battleId)));
+          await this.recordClaims(await this.sem.run(() => this.ops.crankClaims(m.battleId, byMarket.get(m.pubkey))));
           metrics.inc("keeper_crank_sweep");
         } catch (e: any) {
-          console.warn(`[keeper] crank sweep ${m.battleId}: ${firstLine(e)}`);
+          console.warn(`[keeper] crank sweep ${id}: ${firstLine(e)}`);
         }
       }
     } catch (e: any) {
       console.warn(`[keeper] crank scan: ${firstLine(e)}`);
+    } finally {
+      this.cranking = false;
     }
   }
 
@@ -165,7 +197,8 @@ export class SolanaKeeper implements Keeper {
   }
 
   /** Bis zu SETTLE_ATTEMPTS Versuche. „MarketFinalized“ heißt: ein früherer Versuch ist doch gelandet. */
-  private async withRetry(what: string, battleId: string, job: () => Promise<string>): Promise<string> {
+  /** null: der Markt war schon abgeschlossen (ein früherer Versuch ist gelandet); der Aufrufer liest dann den Chain-Stand. */
+  private async withRetry(what: string, battleId: string, job: () => Promise<string>): Promise<string | null> {
     let last: unknown;
     for (let i = 1; i <= SETTLE_ATTEMPTS; i++) {
       try {
@@ -173,7 +206,7 @@ export class SolanaKeeper implements Keeper {
       } catch (e: any) {
         if (firstLine(e).includes("MarketFinalized")) {
           console.warn(`[keeper] ${what} ${battleId}: bereits finalisiert (früherer Versuch gelandet)`);
-          return "already-finalized";
+          return null;
         }
         last = e;
         console.warn(`[keeper] ${what} ${battleId} Versuch ${i}/${SETTLE_ATTEMPTS}: ${firstLine(e)}`);
@@ -238,9 +271,9 @@ export class SolanaKeeper implements Keeper {
 
   async openMarket(battle: BattleSummary, p0Bps: number, l0: bigint): Promise<string> {
     await this.ready;
-    if (this.openMarkets.size >= MAX_OPEN_MARKETS) {
+    if (capReached(this.openMarkets.size, this.foreignOpen, MAX_OPEN_MARKETS)) {
       metrics.inc("keeper_open_capped");
-      throw new Error(`Deckel erreicht: ${MAX_OPEN_MARKETS} offene On-Chain-Märkte`);
+      throw new Error(`Deckel erreicht: ${this.openMarkets.size} eigene + ${this.foreignOpen} fremde offene On-Chain-Märkte (max ${MAX_OPEN_MARKETS})`);
     }
     this.openMarkets.add(battle.battleId);
     const battleId = BigInt(battle.battleId);
@@ -305,13 +338,40 @@ export class SolanaKeeper implements Keeper {
   }
 
   /** Der Markt bleibt bis zum Abschluss in openMarkets, damit der Sweep ihn nicht parallel voidet. */
-  async resolve(battleId: string, winner: "A" | "B", scoreA: number, scoreB: number, endMs: number): Promise<SettleResult> {
+  resolve(battleId: string, winner: "A" | "B", scoreA: number, scoreB: number, endMs: number): Promise<SettleResult> {
+    return this.track(this.resolveInner(battleId, winner, scoreA, scoreB, endMs));
+  }
+
+  /** Laufende Settlements merken, damit drain() sie beim Herunterfahren abwarten kann. */
+  private track<T>(p: Promise<T>): Promise<T> {
+    this.inFlight.add(p);
+    return p.finally(() => this.inFlight.delete(p));
+  }
+
+  async drain(timeoutMs: number): Promise<void> {
+    if (!this.inFlight.size) return;
+    console.log(`[keeper] warte auf ${this.inFlight.size} laufende Auflösungen (max ${timeoutMs / 1000} s)`);
+    await Promise.race([Promise.allSettled([...this.inFlight]), sleep(timeoutMs)]);
+  }
+
+  stats(): string {
+    return rpcStatsText(this.rpcStats);
+  }
+
+  /** Chain-Stand nach „bereits finalisiert“: was ein früherer Versuch tatsächlich hinterlassen hat. */
+  private async settledOnChain(battleId: string): Promise<SettleResult> {
+    const [m] = await fetchMarketsByIds(this.connection, this.program, [BigInt(battleId)]);
+    return { kind: m?.status === MARKET_STATUS.RESOLVED ? "resolved" : "voided", signature: null };
+  }
+
+  private async resolveInner(battleId: string, winner: "A" | "B", scoreA: number, scoreB: number, endMs: number): Promise<SettleResult> {
     this.latestTick.delete(battleId);
     await this.enqueue(battleId, async () => {});
     try {
       const signature = await this.withRetry("resolve", battleId, () =>
         this.sem.run(() => this.ops.resolve(BigInt(battleId), winner === "A" ? WINNER.A : WINNER.B, BigInt(scoreA), BigInt(scoreB), endMs)),
       );
+      if (signature === null) return await this.settledOnChain(battleId);
       metrics.inc("keeper_resolve");
       console.log(`[keeper] resolve ${battleId} ${winner} ${scoreA}:${scoreB} ${signature.slice(0, 12)}…`);
       return { kind: "resolved", signature };
@@ -319,19 +379,27 @@ export class SolanaKeeper implements Keeper {
       // Ergebnis bekannt, aber nicht auf die Chain zu bringen: Refund ist besser als ein ewig offener Markt.
       // Der Aufrufer bekommt das ausdrücklich als `voided` (Review 05.09.2026: vorher galt der Void als Resolve).
       console.error(`[keeper] resolve ${battleId} endgültig gescheitert → void: ${firstLine(e)}`);
-      return { kind: "voided", signature: await this.voidMarket(battleId, "unreachable") };
+      const sig = await this.voidMarket(battleId, "unreachable");
+      return sig === null ? await this.settledOnChain(battleId) : { kind: "voided", signature: sig };
     } finally {
       this.openMarkets.delete(battleId);
     }
   }
 
-  async voidMarket(battleId: string, reason: VoidReason): Promise<string> {
+  /** null: der Markt war schon abgeschlossen (siehe withRetry). */
+  voidMarket(battleId: string, reason: VoidReason): Promise<string | null> {
+    return this.track(this.voidInner(battleId, reason));
+  }
+
+  private async voidInner(battleId: string, reason: VoidReason): Promise<string | null> {
     this.latestTick.delete(battleId);
     await this.enqueue(battleId, async () => {});
     try {
       const sig = await this.withRetry("void", battleId, () => this.sem.run(() => this.ops.voidMarket(BigInt(battleId), VOID_REASON_CODE[reason] ?? 0)));
-      metrics.inc("keeper_void");
-      console.log(`[keeper] void ${battleId} ${reason} ${sig.slice(0, 12)}…`);
+      if (sig !== null) {
+        metrics.inc("keeper_void");
+        console.log(`[keeper] void ${battleId} ${reason} ${sig.slice(0, 12)}…`);
+      }
       return sig;
     } finally {
       this.openMarkets.delete(battleId);

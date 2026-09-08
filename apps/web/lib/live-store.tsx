@@ -54,12 +54,14 @@ export const createLiveStore = (initial: LiveState = EMPTY) => {
           break;
         case 'battle': {
           const b = msg.battle;
+          if (state.settled.some((e) => e.battle.battleId === b.battleId)) break; // schon entfernt: kein Wiedereinstieg
           const merged = { ...b, history: mergeTail(state.battles[b.battleId]?.history, b.history) };
           set({ ...state, lastMessageAt: t, battles: { ...state.battles, [b.battleId]: merged } });
           break;
         }
         case 'market': {
           const m = msg.market;
+          if (state.settled.some((e) => e.battle.battleId === m.battleId)) break;
           const merged = { ...m, priceHistory: mergeTail(state.markets[m.battleId]?.priceHistory, m.priceHistory) };
           set({ ...state, lastMessageAt: t, markets: { ...state.markets, [m.battleId]: merged } });
           break;

@@ -2,9 +2,16 @@
 import type { VoidReason } from '../types.ts';
 
 export const OPEN_MIN_TAU_S = 90;
+/** Nach dem Ende so lange auf battle_result warten; der Tracker schließt das Battle danach (eine Zahl, nicht zwei). */
 export const RESULT_TIMEOUT_MS = 60_000;
+/** Ohne neue Scores bzw. ohne dass TikTok das Battle noch meldet: Datenlücke, Void. */
 export const DATA_GAP_MS = 30_000;
+/** Toleranz der Uhr: so lange nach start + duration gilt ein Battle noch als laufend, falls TikTok das Ende spät meldet. */
+export const CLOCK_GRACE_MS = 10_000;
 export const BATTLE_TYPE_1V1 = 1;
+
+/** Die Uhr: Battle ist vorbei, wenn start + duration (+ Toleranz) erreicht ist. Eine Regel für Tracker, Keeper-Sweep und Nachlauf. */
+export const isBattleOver = (startMs: number, durationS: number, nowMs: number, graceMs = 0): boolean => nowMs >= startMs + durationS * 1000 + graceMs;
 
 export interface BattleFacts {
   battleType: number | null;
@@ -25,6 +32,8 @@ export interface SettlementFacts {
   endedAt: number | null;
   now: number;
   lastTickAt: number;
+  /** Der Tracker hat das Battle geschlossen (liefert nichts mehr); 'gone' = TikTok meldete es nicht mehr */
+  closeReason: string | null;
   roomOffline: boolean;
   cutShort: boolean;
   battleType: number | null;
@@ -54,6 +63,8 @@ export const settle = (f: SettlementFacts): Settlement => {
     if (rival?.result === 1) return { kind: 'win', winner: 'A' };
     return { kind: 'void', reason: 'no_result' };
   }
+  // Tracker geschlossen ohne Ergebnis: nichts kommt mehr. Verschwunden ⇒ Datenlücke, sonst Ergebnis ausgeblieben.
+  if (f.closeReason) return { kind: 'void', reason: f.closeReason === 'gone' ? 'data_gap' : 'no_result' };
   if (f.endedAt !== null && f.now - f.endedAt > RESULT_TIMEOUT_MS) return { kind: 'void', reason: 'no_result' };
   if (f.endedAt === null && f.now - f.lastTickAt > DATA_GAP_MS) return { kind: 'void', reason: 'data_gap' };
   return { kind: 'pending' };

@@ -57,6 +57,7 @@ export const decide = (b: BattleState, now: number): Settlement => {
     endedAt: b.endedAt,
     now,
     lastTickAt: b.lastScoreAt || b.detectedAt,
+    closeReason: b.closeReason,
     roomOffline: b.closeReason === "room_offline" || b.closeReason === "room_unreachable",
     // ponytail: CUT_SHORT (action 6) sieht nur der TikTok-Push-Socket, nicht das Polling; Upgrade-Pfad: Euler-Reserve anschließen.
     cutShort: false,

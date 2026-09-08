@@ -37,4 +37,8 @@ export class NoopKeeper implements Keeper {
   async crankClaims(battleId: string) {
     log("crank", { battleId });
   }
+  stats() {
+    return "noop keeper: no RPC";
+  }
+  async drain() {}
 }

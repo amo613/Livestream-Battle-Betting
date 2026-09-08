@@ -11,7 +11,7 @@ import { createTelegram } from "./telegram.ts";
 
 const SAMPLE_MS = 60_000;
 
-export function startOps(service: MarketService): () => void {
+export function startOps(service: MarketService, keeper: { stats(): string }): () => void {
   if (!env.TELEGRAM_BOT_TOKEN) return () => {};
   const tg = createTelegram(env.TELEGRAM_BOT_TOKEN);
   const chatId = env.TELEGRAM_CHAT_ID;
@@ -66,7 +66,7 @@ export function startOps(service: MarketService): () => void {
     "/keeper": () => {
       const c = (metrics.snapshot() as { counters: Record<string, number> }).counters;
       const keys = ["keeper_open", "keeper_tick", "keeper_tick_coalesced", "keeper_resolve", "keeper_void", "keeper_void_stale", "keeper_crank_sweep", "keeper_errors", "rpc_429", "keeper_open_capped"];
-      return keys.map((k) => `${k.replace("keeper_", "")}: ${(c[k] ?? 0).toLocaleString("en-US")}`).join("\n");
+      return [...keys.map((k) => `${k.replace("keeper_", "")}: ${(c[k] ?? 0).toLocaleString("en-US")}`), "", "RPC per key:", keeper.stats()].join("\n");
     },
   };
 

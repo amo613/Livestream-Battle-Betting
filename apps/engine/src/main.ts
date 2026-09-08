@@ -21,8 +21,8 @@ logEvent("engine_start", { regions: REGIONS.length, pages: PAGES, maxTracked: MA
 // KEEPER=noop erzwingt den Log-Keeper (z. B. lokale Oracle-Läufe ohne Chain).
 const keeper = process.env.KEEPER === "noop" || !process.env.SOLANA_PAYER_SECRET_KEY || !process.env.TEST_USDC_MINT ? new NoopKeeper() : new SolanaKeeper();
 const service = startMarketService({ keeper, db: dbAdapter, l0: L0 });
-const stopServer = startServer(service);
-const stopOps = startOps(service);
+const stopServer = startServer(service, keeper);
+const stopOps = startOps(service, keeper);
 const stopScanner = startScanner();
 const prune = () => void dbAdapter.prune(Date.now() - RETENTION_MS);
 prune();
@@ -33,12 +33,14 @@ async function shutdown(sig: string) {
   stopScanner();
   stopAll();
   service.stop();
+  // Laufende Auflösungen zu Ende bringen (Railway gibt ~10 s): sonst voidet der nächste Prozess Märkte mit bekanntem Gewinner
+  await keeper.drain(9_000);
   stopServer();
   stopOps();
   clearInterval(pruneTimer);
   logEvent("engine_stop", { signal: sig, metrics: metrics.snapshot() });
   await dbAdapter.close().catch(() => {});
-  setTimeout(() => process.exit(0), 500);
+  setTimeout(() => process.exit(0), 200);
 }
 process.on("SIGINT", () => void shutdown("SIGINT"));
 process.on("SIGTERM", () => void shutdown("SIGTERM"));

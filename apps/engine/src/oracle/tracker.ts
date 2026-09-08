@@ -3,6 +3,7 @@
 import { EventEmitter } from "node:events";
 import { env } from "@cbm/domain/env";
 import type { BattleTick } from "@cbm/domain/types";
+import { CLOCK_GRACE_MS, DATA_GAP_MS, RESULT_TIMEOUT_MS, isBattleOver } from "@cbm/domain/rules/market";
 import { battleInfo, flvUrl, roomInfo, userRoom } from "../adapters/tiktok.ts";
 import { logEvent } from "./log.ts";
 import * as metrics from "./metrics.ts";
@@ -10,8 +11,12 @@ import { tickOf } from "./resolver.ts";
 import type { BattleState, HostInfo, ResultEntry } from "./types.ts";
 
 export const POLL_MS = env.POLL_MS;
-const AFTER_END_MS = 45000; // nach Battle-Ende noch so lange pollen (Result-Fenster, nächstes Battle)
-const IDLE_MS = 90000; // Room ohne Battle -> Tracker freigeben
+/** Nach dem Ende so lange pollen, wie die Domain auf das Ergebnis wartet (vorher 45 s gegen 60 s: Ergebnisse nach 45 s gingen als Void durch). */
+const AFTER_END_MS = RESULT_TIMEOUT_MS;
+/** Room ohne Battle: Tracker freigeben. 45 s statt 90, damit Plätze schneller an Rooms mit laufendem Battle gehen. */
+const IDLE_MS = 45_000;
+/** TikTok meldet das gehaltene Battle nicht mehr (kein battle_id in beiden Antworten): nach DATA_GAP_MS ist es „gone“. */
+const GONE_MS = DATA_GAP_MS;
 const MAX_HISTORY = 400;
 
 export type TrackerVoid = "room_offline" | "unreachable" | "non_1v1";
@@ -41,7 +46,6 @@ export interface RoomTrack {
 }
 
 export const rooms = new Map<string, RoomTrack>();
-export const finishedBattles: BattleState[] = [];
 const battleOwner = new Map<string, string>(); // battleId -> roomId, das es aufzeichnet
 const rivalRoomCache = new Map<string, string | null>();
 
@@ -75,6 +79,7 @@ function emptyBattle(roomId: string, battleId: string, host: RoomTrack): BattleS
     detectedAt: Date.now(),
     lastPollAt: 0,
     lastScoreAt: 0,
+    lastSeenAt: Date.now(),
     polls: 0,
     pollErrors: 0,
     durationChanges: 0,
@@ -107,7 +112,7 @@ async function resolveRivalRoom(b: BattleState) {
     else {
       const r = await userRoom(rival.displayId);
       rival.roomId = r.ok ? r.data!.roomId : null;
-      rivalRoomCache.set(rival.displayId, rival.roomId);
+      if (rival.roomId) rivalRoomCache.set(rival.displayId, rival.roomId); // Fehlschlag nicht für immer merken
     }
   }
   if (rival.roomId && !rival.streamUrl) {
@@ -123,10 +128,10 @@ function finalize(track: RoomTrack, b: BattleState, reason: string) {
   }
   b.closeReason = reason;
   ev(b, "battle_closed", { reason, endReason: b.endReason, result: b.result, scores: b.scores, polls: b.polls });
+  b.raw = { linkMic: null, battleInfo: null }; // Rohdaten nicht mehr halten
   track.finished.push(b);
+  if (track.finished.length > 3) track.finished.shift(); // nur die letzten für Tests/Log; sonst wächst der Room-Speicher mit jedem Battle
   track.lastFinalizedId = b.battleId;
-  finishedBattles.unshift(b);
-  if (finishedBattles.length > 200) finishedBattles.pop();
   track.current = null;
   track.idleSince = Date.now();
   trackerEvents.emit("closed", b);
@@ -153,8 +158,11 @@ async function poll(track: RoomTrack) {
   }
   track.consecutiveErrors = 0;
 
-  const room = ri.data;
-  if (room && room.status === 4) {
+  const room = ri.ok ? ri.data : null;
+  // Offline: Status 4, oder Fehlercode 4003110 (Room beendet) während battle/info auch kein Battle mehr kennt.
+  // 4003110 allein ist auch transient (Fixture offline_before_end, Zeile 5), dann läuft der Poll normal weiter.
+  const biBattle = bi.ok && !!(bi.data?.battle_id_str || bi.data?.battle_settings?.battle_id);
+  if ((room && room.status === 4) || (!ri.ok && ri.error === "api_4003110" && !biBattle)) {
     if (b) {
       ev(b, "room_offline", { status: 4 });
       trackerEvents.emit("void", b, "room_offline");
@@ -212,6 +220,10 @@ async function poll(track: RoomTrack) {
     void resolveRivalRoom(cur);
   }
 
+  // Hat TikTok das gehaltene Battle in diesem Poll gemeldet? (auch direkt nach der Erkennung)
+  const seenNow = !!cur && battleId === cur.battleId;
+  if (cur && seenNow) cur.lastSeenAt = t;
+
   if (!cur) {
     if (!track.idleSince) track.idleSince = t;
     if (t - track.idleSince > IDLE_MS) {
@@ -239,22 +251,23 @@ async function poll(track: RoomTrack) {
     if (cur.history.length > MAX_HISTORY) cur.history.shift();
   }
 
-  // Settings / Timing
+  // Settings / Timing: Bekanntes nie mit null überschreiben (leeres battle/info löschte sonst Dauer, Status und Ende,
+  // Befund 06.09.2026: Zombies mit endMs null), und aus room/info nur übernehmen, wenn es dasselbe Battle zeigt.
   const prevDuration = cur.durationS;
-  const newDuration = bs.duration ?? lbs.duration ?? null;
+  const newDuration = bs.duration ?? (lbsMatches ? lbs.duration : undefined) ?? null;
   if (prevDuration != null && newDuration != null && newDuration !== prevDuration) {
     cur.durationChanges++;
     ev(cur, "duration_changed", { from: prevDuration, to: newDuration });
   }
-  cur.durationS = newDuration;
-  cur.startTimeMs = bs.start_time_ms ?? lbs.start_time_ms ?? cur.startTimeMs;
-  cur.extraDurationS = bs.extra_duration_second ?? null;
+  if (newDuration != null) cur.durationS = newDuration;
+  cur.startTimeMs = bs.start_time_ms ?? (lbsMatches ? lbs.start_time_ms : undefined) ?? cur.startTimeMs;
+  cur.extraDurationS = bs.extra_duration_second ?? cur.extraDurationS;
   const prevStatus = cur.status;
-  cur.status = bs.status ?? null;
+  cur.status = bs.status ?? cur.status;
   if (prevStatus !== null && cur.status !== null && prevStatus !== cur.status) ev(cur, "status_changed", { from: prevStatus, to: cur.status });
-  cur.finished = lbsMatches ? (lbs.finished ?? null) : cur.finished;
+  cur.finished = lbsMatches ? (lbs.finished ?? cur.finished) : cur.finished;
   const prevEnd = cur.endTimeMs;
-  cur.endTimeMs = bs.end_time_ms ? Number(bs.end_time_ms) : null;
+  cur.endTimeMs = bs.end_time_ms ? Number(bs.end_time_ms) : cur.endTimeMs;
   if (!prevEnd && cur.endTimeMs) ev(cur, "end_time_set", { endTimeMs: cur.endTimeMs });
 
   // Ergebnis
@@ -270,20 +283,26 @@ async function poll(track: RoomTrack) {
     ev(cur, "result_gone", { visibleMs: t - cur.resultFirstSeenAt });
   }
 
-  // Ende erkennen
-  const endedNow = (cur.status != null && cur.status >= 2) || !!cur.endTimeMs || (lbsMatches && cur.finished === 1) || !!res;
-  if (endedNow && !cur.endedAt) {
+  // Ende erkennen: TikTok-Signal, oder die Uhr (start + duration + extra + Toleranz), oder TikTok meldet das Battle nicht mehr.
+  const signal = (cur.status != null && cur.status >= 2) || !!cur.endTimeMs || (lbsMatches && cur.finished === 1) || !!res;
+  const clock = cur.startTimeMs != null && cur.durationS != null && isBattleOver(cur.startTimeMs, cur.durationS + (cur.extraDurationS ?? 0), t, CLOCK_GRACE_MS);
+  const gone = t - cur.lastSeenAt > GONE_MS;
+  if ((signal || clock || gone) && !cur.endedAt) {
     cur.endedAt = t;
-    cur.endReason = res ? "result" : cur.endTimeMs ? "end_time" : cur.status != null && cur.status >= 2 ? `status_${cur.status}` : "finished_flag";
+    cur.endReason = res ? "result" : cur.endTimeMs ? "end_time" : cur.status != null && cur.status >= 2 ? `status_${cur.status}` : signal ? "finished_flag" : clock ? "clock" : "gone";
     ev(cur, "battle_ended", { reason: cur.endReason, scores: cur.scores, status: cur.status });
     trackerEvents.emit("ended", cur);
   }
   if (res && cur.resultFirstSeenAt === t) trackerEvents.emit("result_seen", cur);
 
-  const tick = tickOf(cur, t);
+  // Tick nur, wenn TikTok das Battle in diesem Poll auch geliefert hat: eingefrorene Scores sind kein Preis-Signal
+  const tick = seenNow ? tickOf(cur, t) : null;
   if (tick) trackerEvents.emit("tick", tick, cur);
 
-  if (cur.endedAt && t - cur.endedAt > AFTER_END_MS) {
+  // Verschwunden: kein Ergebnis kann mehr kommen, sofort schließen. Sonst das Ergebnisfenster abwarten.
+  if (gone && !res) {
+    finalize(track, cur, "gone");
+  } else if (cur.endedAt && t - cur.endedAt > AFTER_END_MS) {
     finalize(track, cur, cur.endReason || "ended");
   }
 }

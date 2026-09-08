@@ -47,6 +47,8 @@ export interface BattleState {
   closeReason: string | null; // gesetzt, wenn der Tracker das Battle abgeschlossen hat
   detectedAt: number;
   lastPollAt: number;
+  /** letzter Poll, in dem TikTok dieses Battle noch gemeldet hat (Room-Link-Mic oder battle/info); Basis für „gone“ */
+  lastSeenAt: number;
   /** letzter Poll, der Scores geliefert hat (Datenlücken-Regel); lastPollAt zählt auch leere Polls */
   lastScoreAt: number;
   polls: number;

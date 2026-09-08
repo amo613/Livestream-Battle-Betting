@@ -11,7 +11,7 @@ vi.mock("../adapters/tiktok.ts", () => ({
   flvUrl: () => null,
   quoteBigInts: (s: string) => s,
 }));
-vi.mock("./store.ts", () => ({ appendJsonl: vi.fn(), logEvent: vi.fn() }));
+vi.mock("./log.ts", () => ({ logEvent: vi.fn() }));
 
 const tiktok = await import("../adapters/tiktok.ts");
 const { createTrack, pollOnce, trackerEvents, rooms } = await import("./tracker.ts");
@@ -57,8 +57,8 @@ describe("tracker", () => {
     const rows = loadFixture("normal_result");
     const id = "7681420848466725640";
     const track = await replay(rows);
-    // Ergebnisfenster: Tracker schließt 45 s nach Ende, ein Poll später
-    feed({ ...rows[rows.length - 1]!, t: rows[rows.length - 1]!.t + 50_000 });
+    // Ergebnisfenster: Tracker schließt 60 s nach Ende (RESULT_TIMEOUT_MS), ein Poll später
+    feed({ ...rows[rows.length - 1]!, t: rows[rows.length - 1]!.t + 65_000 });
     await pollOnce(track);
 
     expect(seen).toEqual([`detected:${id}`, `ended:${id}`, `result_seen:${id}`, `closed:${id}`]);
@@ -128,5 +128,99 @@ describe("quoteBigInts", () => {
     expect(j.score).toBe(12);
     expect(j.ratio).toBe(1.5);
     expect(j.s).toBe("x7681420848466725640");
+  });
+});
+
+// ---- Ende-Regeln (06.09.2026): Uhr, verschwundenes Battle, 60-s-Ergebnisfenster, Timing bleibt, Offline-Code
+describe("tracker: Ende per Uhr, per Verschwinden, Ergebnisfenster", () => {
+  const rows = loadFixture("normal_result");
+  const id = "7681420848466725640";
+  const live = rows.slice(0, 40); // laufendes Battle, Scores bewegen sich
+  const lastLive = live[live.length - 1]!;
+  const start = lastLive.battleInfo.battle_settings.start_time_ms as number;
+  /** Poll-Zeile, in der TikTok für den Room gar kein Battle mehr meldet (battle/info leer, kein link_mic), Room aber live. */
+  const goneRow = (t: number): Row => ({ ...lastLive, t, linkMic: null, battleInfo: {} });
+  /** Poll-Zeile, in der TikTok dasselbe Battle mit eingefrorenen Scores und Status 1 weiter meldet. */
+  const frozenRow = (t: number): Row => ({ ...lastLive, t });
+
+  it("Battle verschwindet bei TikTok: nach 30 s beendet (gone) und sofort geschlossen, Room wird nach 45 s Leerlauf frei", async () => {
+    const track = await replay(live);
+    expect(track.current?.battleId).toBe(id);
+    const t0 = lastLive.t;
+    for (let dt = 2_000; dt <= 28_000; dt += 2_000) {
+      feed(goneRow(t0 + dt));
+      await pollOnce(track);
+    }
+    expect(track.current?.endedAt).toBeNull(); // 28 s: noch nicht
+    expect(track.current?.durationS).toBe(301); // Timing bleibt trotz leerem battle/info
+    feed(goneRow(t0 + 32_000));
+    await pollOnce(track);
+    expect(seen.slice(-2)).toEqual([`ended:${id}`, `closed:${id}`]);
+    const b = track.finished[track.finished.length - 1]!;
+    expect(b.endReason).toBe("gone");
+    expect(b.closeReason).toBe("gone");
+    expect(decide(b, t0 + 32_000)).toEqual({ kind: "void", reason: "data_gap" });
+    expect(track.current).toBeNull();
+    // Leerlauf: 45 s ohne Battle ⇒ Tracker gibt den Room frei
+    feed(goneRow(t0 + 32_000 + 44_000));
+    await pollOnce(track);
+    expect(track.stopped).toBe(false);
+    feed(goneRow(t0 + 32_000 + 46_000));
+    await pollOnce(track);
+    expect(track.stopped).toBe(true);
+    expect(track.stopReason).toBe("idle");
+  });
+
+  it("Uhr läuft ab, TikTok meldet weiter Status 1 mit eingefrorenen Scores: Ende per Uhr, nach 60 s ohne Ergebnis geschlossen ⇒ no_result", async () => {
+    const track = await replay(live);
+    const over = start + 301_000 + 10_000; // start + duration + Toleranz
+    feed(frozenRow(over - 2_000));
+    await pollOnce(track);
+    expect(track.current?.endedAt).toBeNull();
+    feed(frozenRow(over));
+    await pollOnce(track);
+    expect(track.current?.endedAt).toBe(over);
+    expect(track.current?.endReason).toBe("clock");
+    feed(frozenRow(over + 59_000));
+    await pollOnce(track);
+    expect(track.current?.battleId).toBe(id); // Ergebnisfenster 60 s, nicht 45
+    feed(frozenRow(over + 61_000));
+    await pollOnce(track);
+    expect(track.current).toBeNull();
+    const b = track.finished[track.finished.length - 1]!;
+    expect(b.closeReason).toBe("clock");
+    expect(decide(b, over + 61_000)).toEqual({ kind: "void", reason: "no_result" });
+  });
+
+  it("Ergebnis kommt 50 s nach dem Ende: wird noch gewertet (vorher: bei 45 s geschlossen ⇒ Void)", async () => {
+    const endedIdx = rows.findIndex((r) => r.battleInfo.battle_settings.status === 3);
+    const endRow = rows[endedIdx]!;
+    const noResult = (t: number): Row => ({ ...endRow, t, battleInfo: { ...endRow.battleInfo, battle_result: null } });
+    const track = await replay([...rows.slice(0, endedIdx), noResult(endRow.t)]);
+    const tEnd = track.current!.endedAt!;
+    expect(tEnd).toBe(endRow.t);
+    feed(noResult(tEnd + 48_000));
+    await pollOnce(track);
+    expect(track.current?.battleId).toBe(id);
+    feed({ ...endRow, t: tEnd + 50_000 });
+    await pollOnce(track);
+    expect(seen).toContain(`result_seen:${id}`);
+    feed({ ...endRow, t: tEnd + 62_000 });
+    await pollOnce(track);
+    const b = track.finished[track.finished.length - 1]!;
+    expect(b.closeReason).toBe("end_time"); // Ende kam per end_time_ms, das Ergebnis danach
+    expect(b.result).not.toBeNull();
+    expect(decide(b, tEnd + 62_000)).toEqual({ kind: "win", winner: "A" });
+  });
+
+  it("room/info mit Fehlercode 4003110 ⇒ offline, Void room_offline", async () => {
+    const track = await replay(live);
+    feed({ ...lastLive, t: lastLive.t + 2_000, roomInfoError: "api_4003110", battleInfo: {} });
+    await pollOnce(track);
+    expect(track.stopped).toBe(true);
+    expect(track.stopReason).toBe("offline");
+    const b = track.finished[track.finished.length - 1]!;
+    expect(b.closeReason).toBe("room_offline");
+    expect(decide(b, lastLive.t + 2_000)).toEqual({ kind: "void", reason: "room_offline" });
   });
 });

@@ -1,7 +1,7 @@
 // Market-Service end-to-end gegen echte Fixtures: Tracker → Service → aufzeichnender Keeper + Fake-DB.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { BattleSummary, TickPayload, VoidReason } from "@cbm/domain/types";
-import type { Keeper } from "../keeper/types.ts";
+import type { Keeper, SettleResult } from "../keeper/types.ts";
 import type { Row } from "../oracle/fixtures/replay.ts";
 
 vi.mock("../adapters/tiktok.ts", () => ({
@@ -40,7 +40,7 @@ class RecordingKeeper implements Keeper {
   async resume(battleId: string) {
     this.rec("resume", battleId);
   }
-  async resolve(battleId: string, winner: "A" | "B", scoreA: number, scoreB: number, endMs: number) {
+  async resolve(battleId: string, winner: "A" | "B", scoreA: number, scoreB: number, endMs: number): Promise<SettleResult> {
     this.rec("resolve", battleId, winner, scoreA, scoreB, endMs);
     return { kind: "resolved" as const, signature: `sig-${battleId}` };
   }
@@ -51,6 +51,10 @@ class RecordingKeeper implements Keeper {
   async crankClaims(battleId: string) {
     this.rec("crankClaims", battleId);
   }
+  stats() {
+    return "";
+  }
+  async drain() {}
   names = () => this.calls.map((c) => c.name);
   of = (name: string) => this.calls.filter((c) => c.name === name);
 }
@@ -98,7 +102,8 @@ describe("market service", () => {
 
     const rows = loadFixture("normal_result");
     const id = "7681420848466725640";
-    const track = await replay(rows);
+    // Ergebnisfenster 60 s: ein Poll nach der Aufzeichnung (die endet 47 s nach dem Battle-Ende)
+    const track = await replay([...rows, { ...rows[rows.length - 1]!, t: rows[rows.length - 1]!.t + 20_000 }]);
 
     const open = keeper.of("openMarket")[0]!;
     expect((open.args[0] as BattleSummary).battleId).toBe(id);
@@ -164,6 +169,114 @@ describe("market service", () => {
     expect(keeper.of("resolve")).toHaveLength(0);
     expect(db.battle).toHaveBeenCalledWith(expect.objectContaining({ battleId: "7681420440448371464", status: "resolved", winner: "B" })); // Host hat verloren
     expect(svc.summaries().map((s) => s.battleId)).toEqual(["7681421834307177224"]); // erstes ist geschlossen + entschieden ⇒ entfernt
+    svc.stop();
+  });
+});
+
+// ---- Lebenszyklus-Fixes 06.09.2026: verschwundenes Battle, Resolve-Fehler, Reihenfolge removed/push, Sicherheitsnetz
+describe("market service: Abschluss und Aufräumen", () => {
+  const rows = loadFixture("normal_result");
+  const id = "7681420848466725640";
+  const live = rows.slice(0, 40);
+  const lastLive = live[live.length - 1]!;
+  const goneRow = (t: number): Row => ({ ...lastLive, t, linkMic: null, battleInfo: {} });
+
+  it("Battle verschwindet bei TikTok: Markt wird data_gap gevoidet, Battle entfernt, danach keine Pushes und keine Ticks mehr", async () => {
+    const keeper = new RecordingKeeper();
+    const db = fakeDb();
+    const svc = startMarketService({ keeper, db, l0: 1_000_000_000n });
+    const order: string[] = [];
+    svc.events.on("battle", (b) => order.push(`battle:${b.status}`));
+    svc.events.on("market", (m) => order.push(`market:${m.status}`));
+    svc.events.on("removed", () => order.push("removed"));
+    const track = await replay(live);
+    expect(keeper.of("openMarket")).toHaveLength(1);
+    const ticksBefore = keeper.of("postTick").length;
+    const t0 = lastLive.t;
+    for (let dt = 2_000; dt <= 32_000; dt += 2_000) {
+      row = goneRow(t0 + dt);
+      vi.setSystemTime(row.t);
+      await pollOnce(track);
+      await vi.advanceTimersByTimeAsync(0);
+    }
+    expect(keeper.of("voidMarket")[0]!.args).toEqual([id, "data_gap"]);
+    expect(keeper.of("resolve")).toHaveLength(0);
+    expect(keeper.of("crankClaims")).toHaveLength(1);
+    expect(keeper.of("postTick").length).toBe(ticksBefore); // keine Ticks für ein Battle ohne Scores/nach der Entscheidung
+    expect(db.updateRatings).not.toHaveBeenCalled();
+    expect(db.battle).toHaveBeenLastCalledWith(expect.objectContaining({ battleId: id, status: "void", voidReason: "data_gap" }));
+    expect(svc.summaries()).toHaveLength(0);
+    expect(svc.markets()).toHaveLength(0);
+    // `removed` ist die letzte Nachricht: kein battle/market-Push danach (sonst legt der Browser das Battle wieder an)
+    expect(order[order.length - 1]).toBe("removed");
+    expect(order.filter((o) => o === "removed")).toHaveLength(1);
+    // danach noch ein Tracker-Poll: nichts mehr gepusht
+    const n = order.length;
+    row = goneRow(t0 + 34_000);
+    vi.setSystemTime(row.t);
+    await pollOnce(track);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(order.length).toBe(n);
+    svc.stop();
+  });
+
+  it("Resolve scheitert endgültig (auch der Void-Fallback): kein Elo, kein Gewinner in der DB, Markt gilt als void/unreachable", async () => {
+    class FailingKeeper extends RecordingKeeper {
+      override async resolve(battleId: string, winner: "A" | "B", scoreA: number, scoreB: number, endMs: number): Promise<SettleResult> {
+        this.calls.push({ name: "resolve", args: [battleId, winner, scoreA, scoreB, endMs] });
+        throw new Error("429 Too Many Requests");
+      }
+    }
+    const keeper = new FailingKeeper();
+    const db = fakeDb();
+    const svc = startMarketService({ keeper, db, l0: 1_000_000_000n });
+    const statuses: string[] = [];
+    svc.events.on("market", (m) => statuses.push(m.status));
+    await replay([...rows, { ...rows[rows.length - 1]!, t: rows[rows.length - 1]!.t + 20_000 }]);
+    expect(keeper.of("resolve")).toHaveLength(1);
+    expect(keeper.of("crankClaims")).toHaveLength(0); // Markt ist on-chain noch offen: nichts zu cranken
+    expect(db.updateRatings).not.toHaveBeenCalled();
+    expect(db.market).toHaveBeenLastCalledWith(expect.objectContaining({ battleId: id, status: "void", voidReason: "unreachable", resolvedTx: null }));
+    expect(db.battle).toHaveBeenLastCalledWith(expect.objectContaining({ battleId: id, status: "void", voidReason: "unreachable" }));
+    expect(db.event).toHaveBeenCalledWith("market_void", id, expect.objectContaining({ reason: "unreachable", intendedWinner: "A", onChain: "open" }));
+    expect(statuses).toContain("resolved"); // Spiegel wurde vor dem Chain-Aufruf geschlossen …
+    expect(statuses[statuses.length - 1]).toBe("void"); // … und danach auf void korrigiert
+    expect(svc.summaries()).toHaveLength(0);
+    svc.stop();
+  });
+
+  it("Resolve landet als Void auf der Chain (Fallback): Ergebnis zählt nicht, Crank läuft, kein Elo", async () => {
+    class VoidingKeeper extends RecordingKeeper {
+      override async resolve(battleId: string, winner: "A" | "B", scoreA: number, scoreB: number, endMs: number) {
+        this.calls.push({ name: "resolve", args: [battleId, winner, scoreA, scoreB, endMs] });
+        return { kind: "voided" as const, signature: "sig-void-fallback" };
+      }
+    }
+    const keeper = new VoidingKeeper();
+    const db = fakeDb();
+    const svc = startMarketService({ keeper, db, l0: 1_000_000_000n });
+    await replay([...rows, { ...rows[rows.length - 1]!, t: rows[rows.length - 1]!.t + 20_000 }]);
+    expect(keeper.of("crankClaims")).toHaveLength(1);
+    expect(db.updateRatings).not.toHaveBeenCalled();
+    expect(db.market).toHaveBeenLastCalledWith(expect.objectContaining({ status: "void", voidReason: "unreachable", resolvedTx: "sig-void-fallback" }));
+    svc.stop();
+  });
+
+  it("Sicherheitsnetz: entschiedenes Battle ohne `closed` fliegt nach 2 min Stille aus dem Snapshot", async () => {
+    const keeper = new RecordingKeeper();
+    const db = fakeDb();
+    const svc = startMarketService({ keeper, db, l0: 1_000_000_000n });
+    const removed: string[] = [];
+    svc.events.on("removed", (b) => removed.push(b));
+    await replay(live);
+    // Tracker liefert ab jetzt nichts mehr (kein Poll), der 5-s-Sweep entscheidet data_gap nach 30 s Stille …
+    await vi.advanceTimersByTimeAsync(35_000);
+    expect(keeper.of("voidMarket")[0]!.args).toEqual([id, "data_gap"]);
+    expect(removed).toEqual([]);
+    // … und räumt nach 2 min ohne Tracker-Ereignis auf, auch ohne `closed`
+    await vi.advanceTimersByTimeAsync(125_000);
+    expect(removed).toEqual([id]);
+    expect(svc.summaries()).toHaveLength(0);
     svc.stop();
   });
 });

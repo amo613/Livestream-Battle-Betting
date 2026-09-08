@@ -25,8 +25,12 @@ interface Rec {
   settlement: Settlement;
   opening: boolean;
   skipMarket: boolean;
-  closed: boolean;
+  /** letztes Tracker-Ereignis; Sicherheitsnetz: entschieden und 2 min still ⇒ raus aus dem Snapshot */
+  lastActivityAt: number;
 }
+
+/** Entschiedene Battles, für die kein `closed` mehr kommt, fliegen nach dieser Stille trotzdem raus. */
+const SETTLED_LINGER_MS = 120_000;
 
 export interface MarketServiceDeps {
   keeper: Keeper;
@@ -72,7 +76,7 @@ export function startMarketService({ keeper, db, l0 }: MarketServiceDeps) {
       battleType: b.battleType,
       startMs: b.startTimeMs,
       endMs: b.endTimeMs,
-      durationS: b.durationS,
+      durationS: b.durationS != null ? b.durationS + (b.extraDurationS ?? 0) : null, // wie Snapshot und Chain: inklusive Verlängerung
       status: statusOf(b, r.settlement),
       winner: r.settlement.kind === "win" ? r.settlement.winner : null,
       voidReason: r.settlement.kind === "void" ? r.settlement.reason : null,
@@ -102,7 +106,7 @@ export function startMarketService({ keeper, db, l0 }: MarketServiceDeps) {
   const recOf = (b: BattleState): Rec => {
     let r = recs.get(b.battleId);
     if (!r) {
-      r = { state: b, mirror: null, settlement: { kind: "pending" }, opening: false, skipMarket: false, closed: false };
+      r = { state: b, mirror: null, settlement: { kind: "pending" }, opening: false, skipMarket: false, lastActivityAt: Date.now() };
       recs.set(b.battleId, r);
     }
     return r;
@@ -138,22 +142,31 @@ export function startMarketService({ keeper, db, l0 }: MarketServiceDeps) {
     const b = r.state;
     const sc = scoresOf(b);
     if (s.kind === "win") {
-      const res = await keep("resolve", keeper.resolve(b.battleId, s.winner, sc.a, sc.b, b.endTimeMs ?? b.endedAt ?? Date.now()));
-      if (res?.kind === "voided") {
-        // Chain sagt Void (Resolve war nicht durchzubringen): das gilt, nicht das bekannte Ergebnis
+      // Spiegel zuerst schließen: ab jetzt keine Ticks/Halts mehr für diesen Markt, während der Resolve auf der Chain läuft
+      m.resolve(s.winner);
+      pushMarket(r);
+      let res: Awaited<ReturnType<typeof keeper.resolve>> | null = null;
+      try {
+        res = await keeper.resolve(b.battleId, s.winner, sc.a, sc.b, b.endTimeMs ?? b.endedAt ?? Date.now());
+      } catch (e: any) {
+        metrics.inc("keeper_errors");
+        console.error(`keeper resolve: ${e?.message || e}`);
+      }
+      if (res?.kind !== "resolved") {
+        // Chain sagt Void (Resolve nicht durchzubringen) oder gar nichts (auch der Void scheiterte): dann ist der Markt
+        // NICHT aufgelöst. Kein Elo, keine Gewinner-Zeile; der Sweep voidet on-chain nach, falls nötig.
         r.settlement = { kind: "void", reason: "unreachable" };
         m.void("unreachable");
-        void db.market({ ...marketRow(r), resolvedTx: res.signature });
+        void db.market({ ...marketRow(r), resolvedTx: res?.signature ?? null });
         void db.battle(battleRow(r));
-        void keep("crank", keeper.crankClaims(b.battleId));
+        if (res) void keep("crank", keeper.crankClaims(b.battleId)); // nur wenn der Void auf der Chain steht
         metrics.inc("markets_void");
-        void db.event("market_void", b.battleId, { reason: "unreachable", intendedWinner: s.winner });
+        void db.event("market_void", b.battleId, { reason: "unreachable", intendedWinner: s.winner, onChain: res ? "voided" : "open" });
         pushBattle(r);
         pushMarket(r);
         return;
       }
-      m.resolve(s.winner);
-      void db.market({ ...marketRow(r), resolvedTx: res?.signature ?? null });
+      void db.market({ ...marketRow(r), resolvedTx: res.signature });
       void keep("crank", keeper.crankClaims(b.battleId));
       // Elo nur bei echter Auflösung (Voids nicht) und nur, wenn die DB die aktuellen Ratings geliefert hat
       const rival = rivalIdOf(b)!;
@@ -178,14 +191,14 @@ export function startMarketService({ keeper, db, l0 }: MarketServiceDeps) {
   }
 
   /** Entscheidung prüfen; bei Auflösung/Void Markt abschließen und Battle-Zeile fortschreiben. */
-  function trySettle(r: Rec) {
+  async function trySettle(r: Rec): Promise<void> {
     if (r.settlement.kind !== "pending") return;
     const s = decide(r.state, Date.now());
     if (s.kind === "pending") return;
     r.settlement = s;
-    if (r.mirror) void finalizeMarket(r, s);
     void db.battle(battleRow(r));
     pushBattle(r);
+    if (r.mirror) await finalizeMarket(r, s);
   }
 
   const remove = (r: Rec) => {
@@ -206,6 +219,8 @@ export function startMarketService({ keeper, db, l0 }: MarketServiceDeps) {
 
   trackerEvents.on("tick", (tick, b) => {
     const r = recOf(b);
+    r.lastActivityAt = tick.t;
+    if (r.settlement.kind !== "pending") return; // entschieden: keine Ticks, keine Pushes mehr
     if (!r.mirror && !r.opening && !r.skipMarket && r.settlement.kind === "pending") {
       const facts = openFacts(b, tick.t);
       if (shouldOpenMarket(facts)) void openMarket(r, tick);
@@ -222,48 +237,54 @@ export function startMarketService({ keeper, db, l0 }: MarketServiceDeps) {
       void db.tick(tick, r.mirror.pModelBps);
       pushMarket(r, true);
     }
-    trySettle(r);
+    void trySettle(r);
     pushBattle(r, true);
   });
 
   trackerEvents.on("ended", (b) => {
     const r = recOf(b);
+    r.lastActivityAt = Date.now();
     void db.event("battle_ended", b.battleId, { reason: b.endReason, scores: b.scores });
     void db.battle(battleRow(r));
-    trySettle(r);
+    void trySettle(r);
     pushBattle(r);
   });
 
   trackerEvents.on("result_seen", (b) => {
     const r = recOf(b);
     void db.event("result_seen", b.battleId, { result: b.result });
-    trySettle(r);
+    void trySettle(r);
   });
 
   trackerEvents.on("void", (b, reason) => {
     void db.event("tracker_void", b.battleId, { reason });
   });
 
+  // Der Tracker hat das Battle geschlossen: settle() entscheidet dank closeReason immer (Ergebnis ⇒ win, sonst Void).
+  // Entfernt wird erst NACH dem Chain-Abschluss, sonst kommt ein `market`/`battle`-Push nach dem `removed` an
+  // und der Browser legt das Battle wieder an (Befund 06.09.2026).
   trackerEvents.on("closed", (b) => {
     const r = recOf(b);
-    r.closed = true;
+    r.lastActivityAt = Date.now();
     void db.event("battle_closed", b.battleId, { reason: b.closeReason, scores: b.scores, result: b.result });
-    trySettle(r);
-    // Der Tracker liefert nichts mehr: ein noch offenes Battle ohne Ergebnis ist jetzt ein Void, nicht "ended" für immer
-    if (r.settlement.kind === "pending") {
-      r.settlement = { kind: "void", reason: b.result ? "unreachable" : "no_result" };
-      if (r.mirror) void finalizeMarket(r, r.settlement);
-    }
-    void db.battle(battleRow(r));
-    pushBattle(r);
-    remove(r); // Auflösung steht jetzt immer fest; finalizeMarket hält r selbst
+    void (async () => {
+      await trySettle(r);
+      void db.battle(battleRow(r));
+      pushBattle(r);
+      remove(r);
+    })();
   });
 
   // Timeouts (no_result, data_gap) brauchen keinen Tick, also periodisch prüfen
   const sweep = setInterval(() => {
+    const now = Date.now();
     for (const r of [...recs.values()]) {
-      trySettle(r);
-      if (r.closed && r.settlement.kind !== "pending") remove(r);
+      if (r.settlement.kind === "pending") {
+        void trySettle(r);
+      } else if (!r.mirror?.open && now - r.lastActivityAt > SETTLED_LINGER_MS) {
+        // Sicherheitsnetz: entschieden, Markt zu, seit 2 min kein Tracker-Ereignis und kein `closed` ⇒ raus
+        remove(r);
+      }
     }
   }, SWEEP_MS);
 

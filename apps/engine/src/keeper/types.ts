@@ -6,7 +6,7 @@ import type { BattleSummary, TickPayload, VoidReason } from "@cbm/domain/types";
 /** Was der Spiegel von der Chain übernimmt (mirror.syncFromChain). */
 export type ChainMarket = Pick<MarketView, "battleId" | "rA" | "rB" | "l" | "sharesOutA" | "sharesOutB" | "collateralIn" | "housePaid" | "costBasisTotal" | "status" | "halted">;
 
-export type SettleResult = { kind: "resolved" | "voided"; signature: string };
+export type SettleResult = { kind: "resolved" | "voided"; signature: string | null };
 
 export interface Keeper {
   /** On-Chain-Stand der Märkte in einem RPC-Aufruf, damit der Spiegel Trades und verlorene Ticks nachzieht. */
@@ -18,8 +18,12 @@ export interface Keeper {
   resume(battleId: string): Promise<void>;
   /** Auflösung. `voided`: Resolve war nicht auf die Chain zu bringen, der Markt wurde stattdessen gevoidet (Refund). */
   resolve(battleId: string, winner: "A" | "B", scoreA: number, scoreB: number, endMs: number): Promise<SettleResult>;
-  /** Void mit Refund; gibt die Tx-Signatur zurück. */
-  voidMarket(battleId: string, reason: VoidReason): Promise<string>;
+  /** Void mit Refund; Signatur, oder null, wenn der Markt schon abgeschlossen war. */
+  voidMarket(battleId: string, reason: VoidReason): Promise<string | null>;
   /** Claims nach Auflösung in Batches auszahlen. */
   crankClaims(battleId: string): Promise<void>;
+  /** RPC-Zähler pro Key und Methode als Text (Health, Ops-Bot). */
+  stats(): string;
+  /** Beim Herunterfahren: laufende Auflösungen/Voids bis zu `timeoutMs` abwarten, damit Gewinner ausgezahlt statt erstattet werden. */
+  drain(timeoutMs: number): Promise<void>;
 }

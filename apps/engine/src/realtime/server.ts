@@ -12,10 +12,10 @@ function json(res: ServerResponse, obj: unknown, code = 200) {
   res.end(JSON.stringify(obj, (_k, v) => (typeof v === "bigint" ? v.toString() : v)));
 }
 
-export function startServer(service: MarketService) {
+export function startServer(service: MarketService, keeper?: { stats(): string }) {
   const server = createServer((req, res) => {
     const parts = new URL(req.url || "/", "http://x").pathname.split("/").filter(Boolean);
-    if (parts[0] === "health") return json(res, { ok: true, battles: service.summaries().length, markets: service.markets().length });
+    if (parts[0] === "health") return json(res, { ok: true, battles: service.summaries().length, markets: service.markets().filter((m) => m.status === "open" || m.status === "suspended").length, rpc: keeper?.stats() ?? null });
     if (parts[0] === "api" && parts[1] === "battles" && parts[2] && parts[3] === "history") {
       const h = service.history(parts[2]);
       return h ? json(res, h) : json(res, { error: "not found" }, 404);
