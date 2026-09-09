@@ -1,15 +1,11 @@
 'use client';
 // Profil-Verifikation auf /account (PLAN §14): Handle → Code → in die TikTok-Bio → Verify. Danach verdient der Creator
-// an seinen Battles und kann auf seiner Seite abholen. Fehler kommen als Text aus der Route.
+// an seinen Battles und holt es hier ab (Guthaben je Profil aus GET /api/creators/claim). Fehler kommen als Text aus der Route.
 import { useCallback, useEffect, useState } from 'react';
-import type { ClaimCodeResponse, ClaimVerifyResponse } from '../../lib/api-types.ts';
+import type { ClaimCodeResponse, ClaimStatusResponse, ClaimVerifyResponse, OwnedCreator } from '../../lib/api-types.ts';
+import { CreatorEarningsPanel } from '../creator/creator-earnings.tsx';
+import type { OwnerSigner } from '../trade/execute.ts';
 
-interface Owned {
-  userId: string;
-  displayId: string;
-  nickname: string;
-  verifiedMs: number | null;
-}
 interface Pending {
   handle: string;
   code: string;
@@ -23,8 +19,9 @@ const readJson = async <T,>(res: Response): Promise<T> => {
   return json;
 };
 
-export function CreatorClaim({ headers }: { headers: () => Promise<Record<string, string>> }) {
-  const [owned, setOwned] = useState<Owned[]>([]);
+export function CreatorClaim({ signer }: { signer: OwnerSigner }) {
+  const headers = signer.headers;
+  const [owned, setOwned] = useState<OwnedCreator[]>([]);
   const [pending, setPending] = useState<Pending | null>(null);
   const [handle, setHandle] = useState('');
   const [busy, setBusy] = useState(false);
@@ -33,7 +30,7 @@ export function CreatorClaim({ headers }: { headers: () => Promise<Record<string
   const load = useCallback(async () => {
     const res = await fetch('/api/creators/claim', { headers: await headers() });
     if (!res.ok) return;
-    const j = (await res.json()) as { owned: Owned[]; pending: Pending | null };
+    const j = (await res.json()) as ClaimStatusResponse;
     setOwned(j.owned);
     setPending(j.pending);
   }, [headers]);
@@ -61,7 +58,7 @@ export function CreatorClaim({ headers }: { headers: () => Promise<Record<string
     setMessage(null);
     try {
       const r = await readJson<ClaimVerifyResponse>(await fetch('/api/creators/claim/verify', { method: 'POST', headers: await headers() }));
-      setMessage({ kind: 'ok', text: `@${r.handle} is verified. Your earnings show up on your creator page.` });
+      setMessage({ kind: 'ok', text: `@${r.handle} is verified. Your earnings show up here after each of your battles.` });
       setPending(null);
       setHandle('');
       await load();
@@ -76,10 +73,17 @@ export function CreatorClaim({ headers }: { headers: () => Promise<Record<string
   return (
     <div className="stack" style={{ gap: 12 }}>
       {owned.length > 0 && (
-        <div className="stack" style={{ gap: 4 }}>
+        <div className="stack" style={{ gap: 14 }}>
           {owned.map((c) => (
-            <div key={c.userId}>
-              <a href={`/c/${c.displayId}`}>@{c.displayId}</a> <span className="chip chip-tag">verified</span>
+            <div key={c.userId} className="stack" style={{ gap: 8 }}>
+              <div>
+                <a href={`/c/${c.displayId}`}>@{c.displayId}</a> <span className="chip chip-tag">verified</span>
+              </div>
+              {c.earnings ? (
+                <CreatorEarningsPanel creatorId={c.userId} handle={c.displayId} earnings={c.earnings} signer={signer} onClaimed={() => void load()} />
+              ) : (
+                <span className="neg">Earnings could not be read from the chain right now. Reload in a moment.</span>
+              )}
             </div>
           ))}
         </div>
@@ -111,7 +115,7 @@ export function CreatorClaim({ headers }: { headers: () => Promise<Record<string
         </div>
       )}
       <div className="meta" aria-live="polite">
-        {message ? <span className={message.kind === 'error' ? 'neg' : 'accent'}>{message.text}</span> : 'Verified creators earn a quarter of every trading fee on their side of their battles and claim it on their creator page.'}
+        {message ? <span className={message.kind === 'error' ? 'neg' : 'accent'}>{message.text}</span> : 'Verified creators earn a quarter of every trading fee on their side of their battles and claim it here.'}
       </div>
     </div>
   );

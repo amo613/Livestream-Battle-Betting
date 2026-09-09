@@ -443,11 +443,14 @@ statt Redis, Arcjet statt Hand-Limit.
   zwei je Trade. Während des Battles bleibt der Creator-Anteil im Collateral-Vault des Markts und wird im Market-Account
   je Seite mitgezählt.
 - Ansammeln ohne Wallet: der `Creator`-Account ist über die TikTok-ID adressiert, `owner` bleibt leer, bis verifiziert.
-- Abholen nur per Claim-Button durch den eingetragenen `owner`. Keine automatische Auszahlung.
+- Abholen nur per Claim-Button durch den eingetragenen `owner`, auf `/account` unter dem verifizierten Profil (Entscheidung
+  10.09.2026: alles Private, Geld und Identität, liegt auf `/account`; die Creator-Seite bleibt öffentlich). Keine automatische
+  Auszahlung.
 - Verfall 180 Tage nach der letzten Gutschrift, für alle, auch verifizierte (sonst bleibt USDC für immer stecken).
   Jedes abgerechnete Battle startet die Frist neu. Verfallenes geht an die Treasury.
-- Sichtbar für alle: Verifiziert-Badge, Teilen-Link, bei unverifizierten Profilen „unclaimed earnings, expire in N days“
-  ohne Betrag. Nur für den Besitzer: verdient gesamt, diese Woche, abgeholt, verfügbar, nächster Verfall.
+- Sichtbar für alle auf `/c/<handle>`: Verifiziert-Badge, bei unverifizierten Profilen „unclaimed earnings, expire in N days“
+  ohne Betrag; der Besitzer sieht dort nur einen Verweis auf `/account`. Auf `/account` je verifiziertem Profil: verfügbar,
+  letzte 7 Tage, verdient gesamt, abgeholt, Verfall, Claim-Button, Teilen-Link.
 - Void (entschieden 09.09.2026): Creator-Anteile werden auch bei einem Void gutgeschrieben, in voller Höhe und nach
   derselben Seitenzurechnung wie beim Resolve. Begründung: die Gebühren wurden beim Trade gezahlt und bleiben beim Void
   gezahlt (nur der Einsatz wird erstattet, siehe §1 Void-Regeln), der Handel hat stattgefunden, der Abbruch liegt nicht

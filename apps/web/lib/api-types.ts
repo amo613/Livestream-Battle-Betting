@@ -174,12 +174,25 @@ export interface ClaimVerifyResponse {
   signature: string;
 }
 
+/** Verifiziertes Profil des eingeloggten Nutzers mit Guthaben (GET /api/creators/claim, Panel auf /account). */
+export interface OwnedCreator {
+  userId: string;
+  displayId: string;
+  nickname: string;
+  verifiedMs: number | null;
+  /** null, wenn die Chain gerade nicht lesbar war */
+  earnings: CreatorEarnings | null;
+}
+
+export interface ClaimStatusResponse {
+  owned: OwnedCreator[];
+  pending: { handle: string; code: string; expiresMs: number; attempts: number } | null;
+}
+
 export interface CreatorPage {
   creator: CreatorSummary;
-  /** Betrachter ist der eingetragene Besitzer: Guthaben und Claim; null auch, wenn die Chain gerade nicht lesbar war (siehe earningsUnavailable) */
-  earnings: CreatorEarnings | null;
-  /** Besitzer, aber der Chain-Stand war nicht lesbar: kein Guthaben anzeigen, sondern „unavailable“ */
-  earningsUnavailable: boolean;
+  /** Betrachter ist der eingetragene Besitzer: Guthaben und Claim liegen auf /account */
+  isOwner: boolean;
   /** unverifiziert mit Guthaben: Verfall in Tagen (ohne Betrag, für alle sichtbar) */
   unclaimedExpiresInDays: number | null;
   /** Elo-Rang unter allen Creatorn mit Battles; null ohne Battle */

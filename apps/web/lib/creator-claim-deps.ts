@@ -1,5 +1,6 @@
 // Echte Abhängigkeiten für den Verifikationsablauf (lib/creator-claim.ts): TikTok-Profil, DB, Keeper-Transaktion.
 import { PublicKey } from '@solana/web3.js';
+import { recordTradesFromChain } from '@cbm/db/ingest';
 import { createKeeperOps } from '@cbm/domain/program/keeper-ops';
 import { fetchTikTokProfile } from '@cbm/domain/tiktok/profile';
 import { loadPayer } from '@cbm/domain/solana/payer';
@@ -20,6 +21,12 @@ export const claimDeps: ClaimDeps = {
   bumpAttempts: (privyUser) => bumpCreatorClaimAttempts(privyUser),
   deleteClaim: (privyUser) => deleteCreatorClaim(privyUser),
   // Keeper-Key liegt in der Web-App (Faucet); set_creator_owner ist Keeper- oder Admin-Sache
-  setOwnerOnChain: (userId, wallet) => createKeeperOps(getDevnetConnection(), getProgram(), loadPayer(), usdcMint()).setCreatorOwner(BigInt(userId), new PublicKey(wallet)),
+  setOwnerOnChain: async (userId, wallet) => {
+    const connection = getDevnetConnection();
+    const signature = await createKeeperOps(connection, getProgram(), loadPayer(), usdcMint()).setCreatorOwner(BigInt(userId), new PublicKey(wallet));
+    // Wer sendet, schreibt: das CreatorOwnerSet-Event ins Read-Model (Historie), Fehler ändern nichts an der Chain
+    await recordTradesFromChain(connection, signature).catch((err: unknown) => console.warn('[creators] owner event nicht gespeichert:', err instanceof Error ? err.message : err));
+    return signature;
+  },
   setOwnerInDb: (userId, privyUser, wallet, now) => setCreatorOwner(userId, privyUser, wallet, now),
 };

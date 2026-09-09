@@ -2,7 +2,6 @@
 import Link from 'next/link';
 import type { CreatorPage } from '../../lib/api-types.ts';
 import { fmtCompact, fmtDateTime, fmtE6Signed, fmtInt, pnlClass } from '../../lib/fmt.ts';
-import { CreatorEarningsPanel } from './creator-earnings.tsx';
 import { LiveNow } from './live-now.tsx';
 import styles from './creator.module.css';
 
@@ -13,7 +12,7 @@ const OUTCOME: Record<string, { text: string; cls: string }> = {
 };
 
 export function CreatorView({ data }: { data: CreatorPage }) {
-  const { creator, rank, record, myPnlE6, battles, earnings, earningsUnavailable, unclaimedExpiresInDays } = data;
+  const { creator, rank, record, myPnlE6, battles, isOwner, unclaimedExpiresInDays } = data;
   const days = (n: number) => `${n} ${n === 1 ? 'day' : 'days'}`;
   const rate = record.winRate == null ? '–' : `${Math.round(record.winRate * 100)} %`;
   const streak = record.streak === 0 ? '–' : record.streak > 0 ? `W${record.streak}` : `L${-record.streak}`;
@@ -49,15 +48,14 @@ export function CreatorView({ data }: { data: CreatorPage }) {
               This creator has unclaimed earnings that expire in {days(unclaimedExpiresInDays)}. Is this you? Verify your profile on <Link href="/account">/account</Link>.
             </div>
           )}
+          {isOwner && (
+            <div className="meta" style={{ marginTop: 6 }}>
+              This is your verified profile. Earnings and claims are on <Link href="/account">/account</Link>.
+            </div>
+          )}
         </div>
       </header>
 
-      {earnings && <CreatorEarningsPanel creatorId={creator.userId} handle={creator.displayId} ownerAddress={earnings.ownerAddress} earnings={earnings} />}
-      {earningsUnavailable && (
-        <section className="panel" aria-label="Your creator earnings">
-          <span className="neg">Your earnings could not be read from the chain right now. Reload in a moment.</span>
-        </section>
-      )}
 
       <div className="strip">
         <div>

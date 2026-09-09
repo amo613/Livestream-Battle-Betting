@@ -131,7 +131,8 @@ der minimale Code, der funktioniert.
   gehandelten Seite (bleibt bis `credit_creators` im Collateral-Vault, Zähler je Seite im Market), 16,67 % Treasury, Rest LPs.
   `Creator`-Account und Token-Konto je TikTok-ID, `set_creator_owner` nach der Bio-Verifikation (`/account`, Code `cbm-…`,
   `api-live/user/room`, Arcjet 5 je 30 min), `claim_creator` nur durch den Besitzer, `sweep_creator` nach 180 Tagen ohne
-  Gutschrift. Engine crankt die Gutschrift nach jedem Settlement, Nachlauf über die DB (`creators_credited_ms`).
+  Gutschrift. Guthaben und Claim liegen auf `/account` je verifiziertem Profil (`GET /api/creators/claim`), die Creator-Seite
+  ist öffentlich. Engine crankt die Gutschrift nach jedem Settlement, Nachlauf über die DB (`creators_credited_ms`).
   Kontostände kommen NUR von der Chain (`fetchCreator`). Poll-Takt nach Restzeit: 2 s, 500 ms unter 60 s, 250 ms unter 20 s
   (`oracle/poll-rate.ts`), Metriken je Stufe in `/health` und Bot `/health`, Alarm ab 5 % Fehlern.
 

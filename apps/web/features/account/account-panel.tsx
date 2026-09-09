@@ -133,7 +133,7 @@ export function AccountPanel({ session, autoLogin, next }: { session: boolean; a
         <Faucet identityToken={identityToken} />
       </Row>
       <Row label="Trading session">{primary ? <SessionPanel address={primary.address} signer={signer()} /> : <span className="muted">Link a wallet first.</span>}</Row>
-      <Row label="Creator profile">{primary ? <CreatorClaim headers={signer().headers} /> : <span className="muted">Link a wallet first.</span>}</Row>
+      <Row label="Creator profile">{primary ? <CreatorClaim signer={signer()} /> : <span className="muted">Link a wallet first.</span>}</Row>
       <div className={styles.signOut}>
         <button type="button" className={`btn btn-ghost btn-danger ${styles.signOutBtn}`} onClick={() => logout().then(() => window.location.assign('/'))}>
           Sign out

@@ -3,10 +3,10 @@
 import { fetchTikTokProfile, isValidHandle } from '@cbm/domain/tiktok/profile';
 import { creatorRecord, outcomeFor } from '@cbm/domain/rating/record';
 import { realizedByMarket, type RealizedMarket, type RealizedTrade } from '@cbm/domain/rules/realized';
-import { battlesOfCreator, creatorByHandle, creatorFeesSince, creatorRank, searchCreators, topCreators, tradesOf, upsertCreatorProfile, type CreatorRow } from '@cbm/db/queries/web';
+import { battlesOfCreator, creatorByHandle, creatorFeesSince, creatorRank, creatorsOwnedBy, searchCreators, topCreators, tradesOf, upsertCreatorProfile, type CreatorRow } from '@cbm/db/queries/web';
 import { CREATOR_EXPIRY_S } from '@cbm/domain/program/constants';
 import { fetchCreator } from '@cbm/domain/program/reader';
-import type { CreatorEarnings, CreatorPage, CreatorSummary } from './api-types.ts';
+import type { CreatorEarnings, CreatorPage, CreatorSummary, OwnedCreator } from './api-types.ts';
 import { getProgram } from './program.ts';
 import { getDevnetConnection } from './solana.ts';
 
@@ -30,6 +30,35 @@ const summaryOf = (c: CreatorRow): CreatorSummary => ({
 /** Verfall in Tagen ab jetzt (PLAN §14: 180 Tage nach der letzten Gutschrift); null ohne Guthaben. */
 export const expiresInDays = (lastAccrualTs: number, availableE6: bigint, nowMs: number): number | null =>
   availableE6 > 0n && lastAccrualTs > 0 ? Math.max(0, Math.ceil((lastAccrualTs + CREATOR_EXPIRY_S - nowMs / 1000) / 86_400)) : null;
+
+/** Verifizierte Profile eines Nutzers mit Guthaben von der Chain (Panel auf /account). Chain nicht lesbar ⇒ earnings null. */
+export const readOwnedCreators = async (privyUser: string): Promise<OwnedCreator[]> => {
+  const now = Date.now();
+  const rows = await creatorsOwnedBy(privyUser);
+  return Promise.all(
+    rows.map(async (c): Promise<OwnedCreator> => {
+      const base = { userId: c.userId, displayId: c.displayId, nickname: c.nickname, verifiedMs: c.verifiedMs };
+      if (!c.ownerWallet) return { ...base, earnings: null };
+      try {
+        const [onChain, week] = await Promise.all([fetchCreator(getDevnetConnection(), getProgram(), BigInt(c.userId)), creatorFeesSince(c.userId, now - 7 * 86_400_000)]);
+        const earnings: CreatorEarnings = {
+          ownerAddress: c.ownerWallet,
+          accruedE6: (onChain?.accrued ?? 0n).toString(),
+          claimedE6: (onChain?.claimed ?? 0n).toString(),
+          sweptE6: (onChain?.swept ?? 0n).toString(),
+          availableE6: (onChain?.available ?? 0n).toString(),
+          weekE6: week.toString(),
+          lastAccrualMs: onChain?.lastAccrualTs ? onChain.lastAccrualTs * 1000 : null,
+          expiresInDays: onChain ? expiresInDays(onChain.lastAccrualTs, onChain.available, now) : null,
+        };
+        return { ...base, earnings };
+      } catch (err) {
+        console.warn('[creators] chain read failed:', err instanceof Error ? err.message : err);
+        return { ...base, earnings: null };
+      }
+    }),
+  );
+};
 
 /** Frisches Profil von TikTok in die DB; null, wenn es den Handle nicht gibt. */
 const refreshFromTikTok = async (handle: string): Promise<CreatorRow | null> => {
@@ -73,35 +102,14 @@ export const readCreatorPage = async (handle: string, addresses: string[]): Prom
     const trades = (await tradesOf(addresses)).filter((t) => marketOf.has(t.market));
     if (trades.length) myPnlE6 = [...realizedByMarket(trades as RealizedTrade[], (m) => marketOf.get(m)).values()].reduce((a, b) => a + b, 0n).toString();
   }
-  // Creator-Beteiligung (PLAN §14): Kontostand von der Chain; Details nur für den Besitzer, der Verfall-Hinweis für alle
+  // Creator-Beteiligung (PLAN §14): die Seite ist öffentlich; Guthaben und Claim liegen auf /account (readOwnedCreators).
+  // Nur für unverifizierte Profile wird der Chain-Stand gelesen, für den Verfall-Hinweis ohne Betrag.
   const now = Date.now();
-  // null = kein Konto (nie abgerechnet), 'unavailable' = RPC-Fehler: dann keine Null anzeigen, sondern gar nichts
-  const onChainRead = await fetchCreator(getDevnetConnection(), getProgram(), BigInt(c.userId)).catch((err: unknown) => {
-    console.warn('[creators] chain read failed:', err instanceof Error ? err.message : err);
-    return 'unavailable' as const;
-  });
-  const onChain = onChainRead === 'unavailable' ? null : onChainRead;
-  const isOwner = !!c.ownerWallet && addresses.includes(c.ownerWallet);
-  const earningsUnavailable = isOwner && onChainRead === 'unavailable';
-  let earnings: CreatorEarnings | null = null;
-  if (isOwner && !earningsUnavailable) {
-    const week = await creatorFeesSince(c.userId, now - 7 * 86_400_000).catch(() => 0n);
-    earnings = {
-      ownerAddress: c.ownerWallet!,
-      accruedE6: (onChain?.accrued ?? 0n).toString(),
-      claimedE6: (onChain?.claimed ?? 0n).toString(),
-      sweptE6: (onChain?.swept ?? 0n).toString(),
-      availableE6: (onChain?.available ?? 0n).toString(),
-      weekE6: week.toString(),
-      lastAccrualMs: onChain?.lastAccrualTs ? onChain.lastAccrualTs * 1000 : null,
-      expiresInDays: onChain ? expiresInDays(onChain.lastAccrualTs, onChain.available, now) : null,
-    };
-  }
-  const unclaimedExpiresInDays = !c.ownerWallet && onChain ? expiresInDays(onChain.lastAccrualTs, onChain.available, now) : null;
+  const onChain = c.ownerWallet ? null : await fetchCreator(getDevnetConnection(), getProgram(), BigInt(c.userId)).catch(() => null);
+  const unclaimedExpiresInDays = onChain ? expiresInDays(onChain.lastAccrualTs, onChain.available, now) : null;
   return {
     creator: summaryOf(c),
-    earnings,
-    earningsUnavailable,
+    isOwner: !!c.ownerWallet && addresses.includes(c.ownerWallet),
     unclaimedExpiresInDays,
     rank,
     record,
