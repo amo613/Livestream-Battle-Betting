@@ -213,6 +213,44 @@ describe("tracker: Ende per Uhr, per Verschwinden, Ergebnisfenster", () => {
     expect(decide(b, tEnd + 62_000)).toEqual({ kind: "win", winner: "A" });
   });
 
+  it("Unerreichbar ist eine Zeitspanne: 3 s Fehler im 250-ms-Takt voiden nicht, 12 s am Stück schon", async () => {
+    const rows = loadFixture("normal_result");
+    const h = hostOf(rows[0]!);
+    const track = createTrack(rows[0]!.roomId, h.displayId, h.userId, rows[0]!.userCount ?? 0);
+    for (const r of rows.slice(0, 20)) {
+      feed(r);
+      await pollOnce(track);
+    }
+    expect(track.current).not.toBeNull();
+    const id = track.current!.battleId;
+    const fail = { ok: false as const, status: "net", data: null, ms: 1, error: "net" };
+    vi.mocked(tiktok.roomInfo).mockResolvedValue(fail);
+    vi.mocked(tiktok.battleInfo).mockResolvedValue(fail);
+    const t0 = rows[19]!.t;
+    let stoppedAfter3s: boolean;
+    let voidsAfter3s: number;
+    try {
+      // 12 Polls im 250-ms-Takt = 3 s Fehler: früher wäre der Markt nach 6 Polls gevoidet worden
+      for (let i = 1; i <= 12; i++) {
+        vi.setSystemTime(t0 + i * 250);
+        await pollOnce(track);
+      }
+      stoppedAfter3s = track.stopped;
+      voidsAfter3s = seen.filter((s) => s === `void:${id}`).length;
+      // 12 s am Stück ⇒ unerreichbar, Void
+      vi.setSystemTime(t0 + 12_250);
+      await pollOnce(track);
+    } finally {
+      vi.mocked(tiktok.roomInfo).mockImplementation(async () => roomInfoOf(row));
+      vi.mocked(tiktok.battleInfo).mockImplementation(async () => battleInfoOf(row));
+    }
+    expect(stoppedAfter3s).toBe(false);
+    expect(voidsAfter3s).toBe(0);
+    expect(track.stopped).toBe(true);
+    expect(track.stopReason).toBe("unreachable");
+    expect(seen).toContain(`void:${id}`);
+  });
+
   it("room/info mit Fehlercode 4003110 ⇒ offline, Void room_offline", async () => {
     const track = await replay(live);
     feed({ ...lastLive, t: lastLive.t + 2_000, roomInfoError: "api_4003110", battleInfo: {} });

@@ -44,6 +44,13 @@ class RecordingKeeper implements Keeper {
   async crankClaims(battleId: string) {
     this.rec("crankClaims", battleId);
   }
+  creditOutcome: "credited" | "already" | "skipped" = "credited";
+  creditError: Error | null = null;
+  async creditCreators(battleId: string) {
+    this.rec("creditCreators", battleId);
+    if (this.creditError) throw this.creditError;
+    return this.creditOutcome;
+  }
   stats() {
     return "";
   }
@@ -66,6 +73,9 @@ const fakeDb = () => ({
   updateRatings: vi.fn(async () => undefined),
   prune: vi.fn(async () => undefined),
   close: vi.fn(async () => undefined),
+  claimMarketsAwaitingCreatorCredit: vi.fn(async (): Promise<{ battleId: string; attempts: number }[] | undefined> => []),
+  markCreatorsCredited: vi.fn(async () => undefined),
+  bumpCreditAttempts: vi.fn(async () => undefined),
 });
 
 async function replay(rows: Row[]) {
@@ -108,7 +118,7 @@ describe("market service", () => {
     expect(db.ratings).toHaveBeenCalledWith([track.finished[0]!.hostUserId, track.finished[0]!.rivalUserId]);
 
     // Pull-Oracle: der Keeper sendet weder Ticks noch Halts; jeder Oracle-Tick wird im Spiegel angewendet und gepusht
-    expect(keeper.names().every((n) => n === "openMarket" || n === "resolve" || n === "crankClaims")).toBe(true);
+    expect(keeper.names().every((n) => n === "openMarket" || n === "resolve" || n === "crankClaims" || n === "creditCreators")).toBe(true);
     expect(db.tick.mock.calls.length).toBeGreaterThan(5);
 
     // Ergebnis kommt erst ~20 s nach Ende, bis dahin pending; danach resolve + crank, einmal
@@ -117,6 +127,10 @@ describe("market service", () => {
     expect(res).toHaveLength(1);
     expect(res[0]!.args).toEqual([id, "A", b.result![b.hostUserId]!.score, b.result![b.rivalUserId!]!.score, b.endTimeMs]);
     expect(keeper.of("crankClaims")).toHaveLength(1);
+    // Creator-Beteiligung (PLAN §14): nach dem Crank genau eine Gutschrift, in der DB abgehakt
+    expect(keeper.of("creditCreators").map((c) => c.args[0])).toEqual([id]);
+    expect(keeper.names().indexOf("creditCreators")).toBeGreaterThan(keeper.names().indexOf("crankClaims"));
+    expect(db.markCreatorsCredited).toHaveBeenCalledWith(id);
     expect(db.updateRatings).toHaveBeenCalledTimes(1);
     const [ra, rb] = db.updateRatings.mock.calls[0] as unknown as [{ rating: number; won: boolean }, { rating: number; won: boolean }];
     expect(ra.won).toBe(true);
@@ -144,6 +158,8 @@ describe("market service", () => {
     expect(keeper.of("openMarket")).toHaveLength(1);
     expect(keeper.of("voidMarket")[0]!.args).toEqual([id, "room_offline"]);
     expect(keeper.of("resolve")).toHaveLength(0);
+    expect(keeper.of("creditCreators").map((c) => c.args[0])).toEqual([id]); // auch beim Void
+    expect(db.markCreatorsCredited).toHaveBeenCalledWith(id);
     expect(db.updateRatings).not.toHaveBeenCalled();
     expect(db.battle).toHaveBeenLastCalledWith(expect.objectContaining({ battleId: id, status: "void", voidReason: "room_offline" }));
     expect(svc.summaries()).toHaveLength(0); // geschlossen + entschieden ⇒ entfernt
@@ -225,6 +241,7 @@ describe("market service: Abschluss und Aufräumen", () => {
     await replay([...rows, { ...rows[rows.length - 1]!, t: rows[rows.length - 1]!.t + 20_000 }]);
     expect(keeper.of("resolve")).toHaveLength(1);
     expect(keeper.of("crankClaims")).toHaveLength(0); // Markt ist on-chain noch offen: nichts zu cranken
+    expect(keeper.of("creditCreators")).toHaveLength(0); // und nichts gutzuschreiben
     expect(db.updateRatings).not.toHaveBeenCalled();
     expect(db.market).toHaveBeenLastCalledWith(expect.objectContaining({ battleId: id, status: "void", voidReason: "unreachable", resolvedTx: null }));
     expect(db.battle).toHaveBeenLastCalledWith(expect.objectContaining({ battleId: id, status: "void", voidReason: "unreachable" }));
@@ -247,6 +264,7 @@ describe("market service: Abschluss und Aufräumen", () => {
     const svc = startMarketService(deps(keeper, db));
     await replay([...rows, { ...rows[rows.length - 1]!, t: rows[rows.length - 1]!.t + 20_000 }]);
     expect(keeper.of("crankClaims")).toHaveLength(1);
+    expect(keeper.of("creditCreators")).toHaveLength(1); // Void-Fallback ist ein Settlement
     expect(db.updateRatings).not.toHaveBeenCalled();
     expect(db.market).toHaveBeenLastCalledWith(expect.objectContaining({ status: "void", voidReason: "unreachable", resolvedTx: "sig-void-fallback" }));
     svc.stop();
@@ -323,6 +341,40 @@ describe("market service: signierter Tick", () => {
     const snap = svc.markets().find((m) => m.battleId === id)!;
     expect(snap.status).toBe("suspended");
     expect(svc.signedTick(id)).toEqual({ ok: false, reason: "not_tradable" });
+    svc.stop();
+  });
+});
+
+// ---- Creator-Beteiligung (PLAN §14): Gutschrift-Nachlauf über die DB-Warteschlange
+describe("market service: creator credit sweep", () => {
+  it("scheiternde Gutschrift zählt einen Versuch; der Nachlauf holt sie alle 2 min nach und hakt ab; „skipped“ und „already“ gelten als erledigt", async () => {
+    const keeper = new RecordingKeeper();
+    const db = fakeDb();
+    keeper.creditError = new Error("429 Too Many Requests");
+    const svc = startMarketService(deps(keeper, db));
+    const rows = loadFixture("normal_result");
+    const id = "7681420848466725640";
+    await replay([...rows, { ...rows[rows.length - 1]!, t: rows[rows.length - 1]!.t + 20_000 }]);
+    expect(keeper.of("creditCreators")).toHaveLength(1);
+    expect(db.bumpCreditAttempts).toHaveBeenCalledWith(id);
+    expect(db.markCreatorsCredited).not.toHaveBeenCalled();
+    // Nachlauf: DB liefert den Markt, der zweite Versuch klappt
+    keeper.creditError = null;
+    keeper.creditOutcome = "credited";
+    db.claimMarketsAwaitingCreatorCredit.mockResolvedValueOnce([{ battleId: id, attempts: 2 }]);
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(keeper.of("creditCreators")).toHaveLength(2);
+    expect(db.claimMarketsAwaitingCreatorCredit).toHaveBeenLastCalledWith(3, expect.any(Number)); // Versuch wird beim Beanspruchen gezählt
+    expect(db.bumpCreditAttempts).toHaveBeenCalledTimes(1); // nur der direkte Weg zählt selbst
+    expect(db.markCreatorsCredited).toHaveBeenCalledWith(id);
+    expect(db.event).toHaveBeenCalledWith("creators_credited", id, {});
+    // nichts zu tun (kein Trade) ⇒ abgehakt, kein Event
+    db.event.mockClear();
+    keeper.creditOutcome = "skipped";
+    db.claimMarketsAwaitingCreatorCredit.mockResolvedValueOnce([{ battleId: "other", attempts: 1 }]);
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(db.markCreatorsCredited).toHaveBeenCalledWith("other");
+    expect(db.event).not.toHaveBeenCalledWith("creators_credited", "other", {});
     svc.stop();
   });
 });

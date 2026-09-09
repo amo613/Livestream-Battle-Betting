@@ -1,6 +1,6 @@
 // Lesen von On-Chain-Zuständen: Markt, Positionen (je Owner, je Markt), Session, Vault, LP-Position.
 import { PublicKey, type Connection } from '@solana/web3.js';
-import { BATTLE_IDL, BATTLE_PROGRAM_ID, big, configPda, lpPositionPda, lpVaultPda, marketPda, positionPda, sessionPda, type BattleProgram } from './client.ts';
+import { BATTLE_IDL, BATTLE_PROGRAM_ID, big, configPda, lpPositionPda, lpVaultPda, marketPda, positionPda, sessionPda, type BattleProgram, creatorPda, creatorVaultPda } from './client.ts';
 
 const disc = (name: string): Buffer => {
   const entry = BATTLE_IDL.accounts.find((a) => a.name.toLowerCase() === name.toLowerCase());
@@ -39,6 +39,10 @@ export interface MarketView {
   voidReason: number;
   /** Unix-Sekunden der Auflösung bzw. des Voids, 0 solange offen */
   finalizedTs: number;
+  /** Creator-Anteile je Seite (PLAN §14), liegen bis credit_creators im collateral_vault */
+  creatorFeesA: bigint;
+  creatorFeesB: bigint;
+  creatorsCredited: boolean;
 }
 
 const toMarketView = (pubkey: PublicKey, m: any): MarketView => ({
@@ -71,6 +75,9 @@ const toMarketView = (pubkey: PublicKey, m: any): MarketView => ({
   scoreB: big(m.scoreB),
   voidReason: m.voidReason,
   finalizedTs: Number(m.finalizedTs ?? 0),
+  creatorFeesA: big(m.creatorFeesA ?? 0),
+  creatorFeesB: big(m.creatorFeesB ?? 0),
+  creatorsCredited: Boolean(m.creatorsCredited),
 });
 
 export const fetchMarket = async (program: BattleProgram, battleId: bigint): Promise<MarketView | null> => {
@@ -222,10 +229,43 @@ export const fetchConfig = async (program: BattleProgram) => {
         usdcMint: c.usdcMint.toBase58(),
         treasuryUsdc: c.treasuryUsdc.toBase58(),
         protocolFeeShareBps: c.protocolFeeShareBps,
+        creatorFeeShareBps: c.creatorFeeShareBps,
         feeBaseBps: c.feeBaseBps,
         feeRampBps: c.feeRampBps,
         eMaxBps: c.eMaxBps,
         paused: c.paused,
       }
     : null;
+};
+
+// ---- Creator-Beteiligung (PLAN §14) ---------------------------------------------------------
+
+export interface CreatorView {
+  tiktokUserId: bigint;
+  /** null = unverifiziert */
+  owner: string | null;
+  accrued: bigint;
+  claimed: bigint;
+  swept: bigint;
+  /** Unix-Sekunden der letzten Gutschrift; 0 = nie */
+  lastAccrualTs: number;
+  /** Kontostand des Token-Kontos (abholbar) */
+  available: bigint;
+}
+
+/** null, wenn der Creator noch kein Konto hat (nie in einem abgerechneten Markt, nie verifiziert). */
+export const fetchCreator = async (connection: Connection, program: BattleProgram, tiktokUserId: bigint): Promise<CreatorView | null> => {
+  const c = await program.account.creator.fetchNullable(creatorPda(tiktokUserId));
+  if (!c) return null;
+  const vault = await connection.getTokenAccountBalance(creatorVaultPda(tiktokUserId), 'confirmed').catch(() => null);
+  const owner = (c.owner as PublicKey).toBase58();
+  return {
+    tiktokUserId: big(c.tiktokUserId),
+    owner: owner === PublicKey.default.toBase58() ? null : owner,
+    accrued: big(c.accrued),
+    claimed: big(c.claimed),
+    swept: big(c.swept),
+    lastAccrualTs: Number(c.lastAccrualTs),
+    available: BigInt(vault?.value.amount ?? '0'),
+  };
 };

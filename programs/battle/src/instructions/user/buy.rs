@@ -123,7 +123,13 @@ pub(crate) fn execute(ctx: &mut Buy, position_bump: u8, side: u8, gross: u64, mi
         lp_vault_bump: vault.bump,
         token_program: &token_program,
     };
-    pay_fee(&sinks, vault, config, fee)?;
+    let split = pay_fee(&sinks, vault, config, fee)?;
+    // Creator-Anteil der gehandelten Seite (PLAN §14): bleibt im collateral_vault, bis credit_creators ihn überweist
+    if side == SIDE_A {
+        market.creator_fees_a = add_u64(market.creator_fees_a, split.creator)?;
+    } else {
+        market.creator_fees_b = add_u64(market.creator_fees_b, split.creator)?;
+    }
 
     let pos = &mut ctx.position;
     if pos.owner == Pubkey::default() {
@@ -153,6 +159,7 @@ pub(crate) fn execute(ctx: &mut Buy, position_bump: u8, side: u8, gross: u64, mi
         price_bps: ((net as u128 * BPS) / out as u128) as u16,
         tick_id,
         timestamp: now,
+        creator_fee: split.creator,
     });
     Ok(())
 }

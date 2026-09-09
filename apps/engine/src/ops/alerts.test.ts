@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { DISCOVERY_ZERO_SCANS, RPC429_PER_5MIN, emptyAlertState, evaluate, type OpsSample } from "./alerts.ts";
+import { DISCOVERY_ZERO_SCANS, ORACLE_MIN_REQUESTS, RPC429_PER_5MIN, emptyAlertState, emptyOracle, evaluate, healthText, type OpsSample } from "./alerts.ts";
 
-const base: OpsSample = { t: 0, scanRuns: 0, roomsSeen: 150, rpc429: 0, ticksSent: 0, openMarkets: 10, feedRequests5m: 15, feedErrors5m: 0, feedLastError: null };
+const base: OpsSample = { t: 0, scanRuns: 0, roomsSeen: 150, rpc429: 0, ticksSent: 0, openMarkets: 10, feedRequests5m: 15, feedErrors5m: 0, feedLastError: null, oracle: emptyOracle() };
 const run = (samples: Partial<OpsSample>[]) => {
   let state = emptyAlertState();
   const out: string[][] = [];
@@ -39,5 +39,18 @@ describe("ops alerts", () => {
     expect(out[0]).toEqual([]);
     expect(out[1]?.[0]).toMatch(/6\/10 requests failed.*http_403/);
     expect(out[2]?.[0]).toMatch(/Feed: errors cleared/);
+  });
+  it("Oracle: ab 5 % Fehlern bei mindestens 20 Anfragen in 5 min, Entwarnung darunter; Health-Text zeigt die Stufen", () => {
+    const o = (requests5m: number, errors5m: number, lastError: string | null = null) => ({ ...emptyOracle(), requests5m, errors5m, lastError });
+    const { out } = run([{ oracle: o(19, 19, "http_403") }, { oracle: o(100, 6, "http_403") }, { oracle: o(100, 4) }]);
+    expect(out[0]).toEqual([]); // unter der Mindestmenge
+    expect(out[1]?.[0]).toMatch(/Oracle: 6\/100 room\/battle requests failed.*http_403/);
+    expect(out[2]?.[0]).toMatch(/Oracle: error rate back under 5 %/);
+    expect(ORACLE_MIN_REQUESTS).toBe(20);
+    const sample = { ...base, oracle: { ...o(300, 1), tiers: { ...emptyOracle().tiers, "250": { requests: 120, errors: 1, p50: 262, p95: 340 } } } };
+    const text = healthText(sample, 12, 3700, []);
+    expect(text).toContain("Oracle 5 min: 300 requests, 1 errors");
+    expect(text).toContain("250 ms: 120 req, 1 err, p50 262 ms, p95 340 ms");
+    expect(text).not.toContain("2000 ms:"); // Stufen ohne Anfragen bleiben weg
   });
 });

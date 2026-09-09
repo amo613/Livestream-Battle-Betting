@@ -79,6 +79,8 @@ pub struct Traded {
     pub price_bps: u16,
     pub tick_id: u64,
     pub timestamp: i64,
+    /// Anteil der Gebühr für den Creator der gehandelten Seite (PLAN §14)
+    pub creator_fee: u64,
 }
 
 #[event]
@@ -115,5 +117,36 @@ pub struct SessionCreated {
     pub session_key: Pubkey,
     pub expires_ts: i64,
     pub max_spend_usd: u64,
+    pub timestamp: i64,
+}
+
+#[event]
+pub struct CreatorCredited {
+    pub market: Pubkey,
+    pub creator_id: u64,
+    pub side: u8,
+    pub amount: u64,
+    pub timestamp: i64,
+}
+
+#[event]
+pub struct CreatorOwnerSet {
+    pub creator_id: u64,
+    pub owner: Pubkey,
+    pub timestamp: i64,
+}
+
+#[event]
+pub struct CreatorClaimed {
+    pub creator_id: u64,
+    pub owner: Pubkey,
+    pub amount: u64,
+    pub timestamp: i64,
+}
+
+#[event]
+pub struct CreatorSwept {
+    pub creator_id: u64,
+    pub amount: u64,
     pub timestamp: i64,
 }

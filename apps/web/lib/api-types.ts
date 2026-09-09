@@ -1,7 +1,7 @@
 // Verträge zwischen Web-Client und den Next-Route-Handlern. bigint reist als String.
 // Der Lead implementiert build/faucet/portfolio/vault/leaderboard gegen genau diese Typen.
 
-export type TxKind = 'buy' | 'sell' | 'claim' | 'create_session' | 'revoke_session' | 'deposit_lp' | 'withdraw_lp' | 'claim_lp_fees';
+export type TxKind = 'buy' | 'sell' | 'claim' | 'create_session' | 'revoke_session' | 'deposit_lp' | 'withdraw_lp' | 'claim_lp_fees' | 'claim_creator';
 
 export interface TxBuildBody {
   kind: TxKind;
@@ -19,6 +19,8 @@ export interface TxBuildBody {
   sessionPubkey?: string;
   expiresTs?: number;
   maxSpendE6?: string;
+  /** claim_creator: TikTok-User-ID des Creators (PLAN §14); die Wallet muss der eingetragene Besitzer sein */
+  creatorId?: string;
 }
 
 export interface TxBuildResponse {
@@ -140,10 +142,46 @@ export interface CreatorSummary {
   rating: number;
   battles: number;
   wins: number;
+  /** Profil per Bio-Code verifiziert (PLAN §14) */
+  verified: boolean;
+}
+
+/** Kontostand des Creator-Kontos von der Chain (PLAN §14); nur für den Besitzer sichtbar. */
+export interface CreatorEarnings {
+  /** eingetragene Besitzer-Wallet: sie signiert den Claim */
+  ownerAddress: string;
+  accruedE6: string;
+  claimedE6: string;
+  sweptE6: string;
+  availableE6: string;
+  /** Creator-Anteil der Gebühren der letzten 7 Tage aus den Trades (Statistik) */
+  weekE6: string;
+  lastAccrualMs: number | null;
+  /** Verfall in Tagen ab jetzt, null ohne Guthaben */
+  expiresInDays: number | null;
+}
+
+export interface ClaimCodeResponse {
+  code: string;
+  handle: string;
+  creatorUserId: string;
+  expiresMs: number;
+}
+
+export interface ClaimVerifyResponse {
+  creatorUserId: string;
+  handle: string;
+  signature: string;
 }
 
 export interface CreatorPage {
   creator: CreatorSummary;
+  /** Betrachter ist der eingetragene Besitzer: Guthaben und Claim; null auch, wenn die Chain gerade nicht lesbar war (siehe earningsUnavailable) */
+  earnings: CreatorEarnings | null;
+  /** Besitzer, aber der Chain-Stand war nicht lesbar: kein Guthaben anzeigen, sondern „unavailable“ */
+  earningsUnavailable: boolean;
+  /** unverifiziert mit Guthaben: Verfall in Tagen (ohne Betrag, für alle sichtbar) */
+  unclaimedExpiresInDays: number | null;
   /** Elo-Rang unter allen Creatorn mit Battles; null ohne Battle */
   rank: number | null;
   record: { wins: number; losses: number; voids: number; winRate: number | null; streak: number; avgScore: number | null };

@@ -8,7 +8,8 @@ import { feeBps, quoteBuy, quoteSell } from '@cbm/domain/pricing/cpmm';
 import { CONFIG_PARAMS } from '@cbm/domain/program/constants';
 import { projectTick } from '@cbm/domain/program/projection';
 import { fetchMarket } from '@cbm/domain/program/reader';
-import { buildBuyWithTick, buildClaim, buildClaimLpFees, buildCreateSession, buildDepositLp, buildRevokeSession, buildSellWithTick, buildWithdrawLp, type Built } from '@cbm/domain/program/tx';
+import { buildBuyWithTick, buildClaim, buildClaimCreator, buildClaimLpFees, buildCreateSession, buildDepositLp, buildRevokeSession, buildSellWithTick, buildWithdrawLp, type Built } from '@cbm/domain/program/tx';
+import { creatorById } from '@cbm/db/queries/web';
 import { fetchSignedTick } from '../../../../lib/engine.ts';
 import { jsonError, parseBody, withErrors } from '../../../../lib/api-helpers.ts';
 import { getViewer, ownsAddress } from '../../../../lib/auth.ts';
@@ -20,7 +21,7 @@ export const dynamic = 'force-dynamic';
 const e6 = z.string().regex(/^\d+$/);
 
 const bodySchema = z.object({
-  kind: z.enum(['buy', 'sell', 'claim', 'create_session', 'revoke_session', 'deposit_lp', 'withdraw_lp', 'claim_lp_fees']),
+  kind: z.enum(['buy', 'sell', 'claim', 'create_session', 'revoke_session', 'deposit_lp', 'withdraw_lp', 'claim_lp_fees', 'claim_creator']),
   address: z.string().min(32),
   battleId: z.string().optional(),
   side: z.enum(['A', 'B']).optional(),
@@ -30,6 +31,7 @@ const bodySchema = z.object({
   sessionPubkey: z.string().optional(),
   expiresTs: z.number().int().positive().optional(),
   maxSpendE6: e6.optional(),
+  creatorId: z.string().regex(/^\d+$/).optional(),
 }) satisfies z.ZodType<TxBuildBody>;
 
 const need = <T>(v: T | undefined, what: string): T => {
@@ -106,6 +108,15 @@ export const POST = withErrors(async (request) => {
       case 'claim_lp_fees':
         built = await buildClaimLpFees(ctx, owner);
         break;
+      case 'claim_creator': {
+        // Creator-Guthaben (PLAN §14): nur die eingetragene Besitzer-Wallet; das Programm prüft es noch einmal
+        const creatorId = need(b.creatorId, 'creatorId');
+        const [c] = await creatorById(creatorId);
+        if (!c?.ownerWallet) return jsonError(409, 'This creator profile is not verified yet');
+        if (c.ownerWallet !== b.address) return jsonError(403, 'Only the verified owner wallet can claim creator earnings');
+        built = await buildClaimCreator(ctx, owner, BigInt(creatorId));
+        break;
+      }
     }
   } catch (err) {
     return jsonError(400, err instanceof Error ? err.message : 'Invalid request');

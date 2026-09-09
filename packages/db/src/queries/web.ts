@@ -2,7 +2,7 @@
 import { and, desc, eq, gte, ilike, inArray, or, sql } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
 import { db } from '../client.ts';
-import { battles, creators, faucetGrants, markets, trades, vaultSnapshots } from '../schema.ts';
+import { battles, creatorClaims, creators, faucetGrants, markets, trades, vaultSnapshots } from '../schema.ts';
 
 /** Vault-Snapshots ab Zeitpunkt (Basis für NAV-Chart und 7-Tage-APR). */
 export const vaultSnapshotsSince = (sinceMs: number) => db.select().from(vaultSnapshots).where(gte(vaultSnapshots.t, sinceMs)).orderBy(vaultSnapshots.t);
@@ -99,3 +99,36 @@ export const reserveFaucetGrant = async (
 export const deleteFaucetGrant = (userId: string, t: number) => db.delete(faucetGrants).where(and(eq(faucetGrants.userId, userId), eq(faucetGrants.t, t)));
 
 export const marketsByPubkeys = (pubkeys: string[]) => (pubkeys.length ? db.select().from(markets).where(inArray(markets.pubkey, pubkeys)) : Promise.resolve([] as (typeof markets.$inferSelect)[]));
+
+// ---- Creator-Beteiligung und Verifikation (PLAN §14) ----
+
+export type CreatorClaimRow = typeof creatorClaims.$inferSelect;
+
+export const creatorClaimOf = async (privyUser: string): Promise<CreatorClaimRow | null> => (await db.select().from(creatorClaims).where(eq(creatorClaims.privyUser, privyUser)).limit(1))[0] ?? null;
+
+/** Neuer Code ersetzt den alten; der Versuchszähler bleibt (ein neuer Code umgeht das Limit nicht). */
+export const upsertCreatorClaim = (row: { privyUser: string; creatorUserId: string; handle: string; code: string; expiresMs: number }) =>
+  db
+    .insert(creatorClaims)
+    .values(row)
+    .onConflictDoUpdate({ target: creatorClaims.privyUser, set: { creatorUserId: row.creatorUserId, handle: row.handle, code: row.code, expiresMs: row.expiresMs } });
+
+export const bumpCreatorClaimAttempts = (privyUser: string) => db.update(creatorClaims).set({ attempts: sql`${creatorClaims.attempts} + 1` }).where(eq(creatorClaims.privyUser, privyUser));
+
+export const deleteCreatorClaim = (privyUser: string) => db.delete(creatorClaims).where(eq(creatorClaims.privyUser, privyUser));
+
+export const setCreatorOwner = (userId: string, ownerPrivyUser: string, ownerWallet: string, verifiedMs: number) =>
+  db.update(creators).set({ ownerPrivyUser, ownerWallet, verifiedMs }).where(eq(creators.userId, userId));
+
+export const creatorsOwnedBy = (privyUser: string) => db.select().from(creators).where(eq(creators.ownerPrivyUser, privyUser)).orderBy(desc(creators.verifiedMs));
+
+/** Creator-Anteil der Gebühren seit `sinceMs` auf allen Märkten, auf denen dieser Creator eine Seite war (Statistik, nicht der Kontostand). */
+export const creatorFeesSince = async (userId: string, sinceMs: number): Promise<bigint> => {
+  const [r] = await db
+    .select({ sum: sql<string>`coalesce(sum(${trades.creatorFee}), 0)` })
+    .from(trades)
+    .innerJoin(markets, eq(markets.pubkey, trades.market))
+    .innerJoin(battles, eq(battles.battleId, markets.battleId))
+    .where(and(gte(trades.t, sinceMs), or(and(eq(trades.side, 'A'), eq(battles.creatorA, userId)), and(eq(trades.side, 'B'), eq(battles.creatorB, userId)))));
+  return BigInt(r?.sum ?? '0');
+};

@@ -64,7 +64,13 @@ export const TIKTOK_HEADERS = { "User-Agent": UA, Referer: "https://www.tiktok.c
 // ponytail: ein Proxy-Endpunkt; Upgrade-Pfad bei Sperre: mehrere URLs, Rotation je Request
 const feedProxy = env.TIKTOK_FEED_PROXY_URL ? new ProxyAgent(env.TIKTOK_FEED_PROXY_URL) : null;
 
-export async function getJson<T = unknown>(endpoint: string, url: string, timeoutMs = 10000, headers: Record<string, string> = TIKTOK_HEADERS, viaProxy = false): Promise<FetchResult<T>> {
+/** Metrik unter dem Endpunkt und, wenn eine Poll-Stufe gegeben ist, zusätzlich unter `endpoint@stufe` (PLAN.md §2 Schritt 3). */
+const recordBoth = (endpoint: string, tier: string | undefined, ok: boolean, ms: number, status: number | string, err?: string) => {
+  metrics.record(endpoint, ok, ms, status, err);
+  if (tier) metrics.record(`${endpoint}@${tier}`, ok, ms, status, err);
+};
+
+export async function getJson<T = unknown>(endpoint: string, url: string, timeoutMs = 10000, headers: Record<string, string> = TIKTOK_HEADERS, viaProxy = false, tier?: string): Promise<FetchResult<T>> {
   const t0 = performance.now();
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), timeoutMs);
@@ -73,30 +79,30 @@ export async function getJson<T = unknown>(endpoint: string, url: string, timeou
     const text = await res.text();
     const ms = Math.round(performance.now() - t0);
     if (!res.ok) {
-      metrics.record(endpoint, false, ms, res.status, `http_${res.status}`);
+      recordBoth(endpoint, tier, false, ms, res.status, `http_${res.status}`);
       return { ok: false, status: res.status, data: null, ms, error: `http_${res.status}` };
     }
     if (!text) {
-      metrics.record(endpoint, false, ms, res.status, "empty_body");
+      recordBoth(endpoint, tier, false, ms, res.status, "empty_body");
       return { ok: false, status: res.status, data: null, ms, error: "empty_body" };
     }
     let json: any;
     try {
       json = JSON.parse(quoteBigInts(text));
     } catch {
-      metrics.record(endpoint, false, ms, res.status, "bad_json");
+      recordBoth(endpoint, tier, false, ms, res.status, "bad_json");
       return { ok: false, status: res.status, data: null, ms, error: "bad_json" };
     }
     if (json && typeof json.status_code === "number" && json.status_code !== 0) {
-      metrics.record(endpoint, false, ms, `api_${json.status_code}`, `api_${json.status_code}`);
+      recordBoth(endpoint, tier, false, ms, `api_${json.status_code}`, `api_${json.status_code}`);
       return { ok: false, status: `api_${json.status_code}`, data: json, ms, error: `api_${json.status_code}` };
     }
-    metrics.record(endpoint, true, ms, res.status);
+    recordBoth(endpoint, tier, true, ms, res.status);
     return { ok: true, status: res.status, data: json as T, ms };
   } catch (e: any) {
     const ms = Math.round(performance.now() - t0);
     const kind = e?.name === "AbortError" ? "timeout" : e?.cause?.code || e?.code || e?.name || "net";
-    metrics.record(endpoint, false, ms, kind, kind);
+    recordBoth(endpoint, tier, false, ms, kind, kind);
     return { ok: false, status: kind, data: null, ms, error: kind };
   } finally {
     clearTimeout(timer);
@@ -138,13 +144,13 @@ export async function feed(region: string, maxTime = 0, channelId = 86, reqFrom 
   return { ...r, rooms, nextMaxTime: r.ok ? (r.data.extra?.max_time as number | undefined) : undefined };
 }
 
-export async function roomInfo(roomId: string): Promise<FetchResult<any>> {
-  const r = await getJson<any>("room_info", `${WEBCAST}/room/info/?${BASE}&room_id=${roomId}`);
+export async function roomInfo(roomId: string, tier?: string): Promise<FetchResult<any>> {
+  const r = await getJson<any>("room_info", `${WEBCAST}/room/info/?${BASE}&room_id=${roomId}`, 10000, TIKTOK_HEADERS, false, tier);
   return r.ok ? { ...r, data: r.data.data } : r;
 }
 
-export async function battleInfo(roomId: string): Promise<FetchResult<any>> {
-  const r = await getJson<any>("battle_info", `${WEBCAST}/battle/info/?${BASE}&room_id=${roomId}`);
+export async function battleInfo(roomId: string, tier?: string): Promise<FetchResult<any>> {
+  const r = await getJson<any>("battle_info", `${WEBCAST}/battle/info/?${BASE}&room_id=${roomId}`, 10000, TIKTOK_HEADERS, false, tier);
   return r.ok ? { ...r, data: r.data.data } : r;
 }
 

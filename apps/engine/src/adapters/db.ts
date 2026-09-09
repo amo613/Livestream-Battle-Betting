@@ -1,7 +1,7 @@
 // Adapter Postgres: einzige Stelle, an der die Engine in die DB schreibt. Fehler werden geloggt und
 // gezählt, nie nach oben geworfen (das Oracle läuft weiter, wenn Neon hakt).
 import { pool } from "@cbm/db/client";
-import { getRatings, insertEvent, insertTick, pruneOlderThan, updateRatings, upsertBattle, upsertCreator, upsertMarket, type BattleRow, type MarketRow } from "@cbm/db/queries/engine";
+import { getRatings, insertEvent, insertTick, pruneOlderThan, updateRatings, upsertBattle, upsertCreator, upsertMarket, type BattleRow, type MarketRow, claimMarketsAwaitingCreatorCredit, markCreatorsCredited, bumpCreditAttempts } from "@cbm/db/queries/engine";
 import { ELO_START } from "@cbm/domain/rating/elo";
 import type { BattleTick, Creator } from "@cbm/domain/types";
 import * as metrics from "../oracle/metrics.ts";
@@ -39,6 +39,10 @@ export const dbAdapter = {
   updateRatings: (a: { userId: string; rating: number; won: boolean }, b: { userId: string; rating: number; won: boolean }) =>
     guard("updateRatings", updateRatings(a, b, Date.now())),
   prune: (beforeMs: number) => guard("prune", pruneOlderThan(beforeMs)),
+  /** Creator-Gutschriften (PLAN §14): DB als Warteschlange, damit kein Settlement ohne credit_creators bleibt. */
+  claimMarketsAwaitingCreatorCredit: (maxAttempts: number, settledBeforeMs: number) => guard("awaitingCredit", claimMarketsAwaitingCreatorCredit(maxAttempts, settledBeforeMs)),
+  markCreatorsCredited: (battleId: string) => guard("markCredited", markCreatorsCredited(battleId, Date.now())),
+  bumpCreditAttempts: (battleId: string) => guard("bumpCredit", bumpCreditAttempts(battleId)),
   close: () => pool.end(),
 };
 

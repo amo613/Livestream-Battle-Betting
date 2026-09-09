@@ -17,11 +17,12 @@ pub struct Config {
     pub default_curve_type: u8,      // 1  — 0 = CPMM (Phase 2: pm-AMM)
     pub paused: bool,                // 1
     pub bump: u8,                    // 1
-    pub _padding: [u8; 64],          // 64
+    pub creator_fee_share_bps: u16,  // 2  — Anteil jeder Handelsgebühr an den Creator der gehandelten Seite (PLAN §14; aus dem Padding, 09.09.2026)
+    pub _padding: [u8; 62],          // 62
 }
 
 impl Config {
-    pub const LEN: usize = 8 + 32 * 5 + 2 * 4 + 1 + 1 + 1 + 64; // 243
+    pub const LEN: usize = 8 + 32 * 5 + 2 * 4 + 1 + 1 + 1 + 2 + 62; // 243, byte-identisch
 }
 
 /// PDA [b"lp_vault"] — der eine Vault für alle Märkte. Buchwerte statt Token-Balances.
@@ -101,11 +102,34 @@ pub struct Market {
     pub finalized_ts: i64,     // 8
     pub house_pnl: i64,        // 8
     pub void_reason: u8,       // 1
-    pub _padding: [u8; 63],    // 63
+    pub creator_fees_a: u64,   // 8  — Creator-Anteil der Gebühren auf Seite A, liegt bis credit_creators im collateral_vault (PLAN §14)
+    pub creator_fees_b: u64,   // 8
+    pub creators_credited: bool, // 1 — credit_creators hat die Anteile überwiesen
+    pub _padding: [u8; 46],    // 46
 }
 
 impl Market {
-    pub const LEN: usize = 8 + 8 * 3 + 5 + 8 + 8 + 16 + 16 + 2 + 2 + 8 + 4 + 4 + 8 + 8 + 8 * 6 + 8 * 2 + 8 * 3 + 1 + 63; // 273
+    pub const LEN: usize = 8 + 8 * 3 + 5 + 8 + 8 + 16 + 16 + 2 + 2 + 8 + 4 + 4 + 8 + 8 + 8 * 6 + 8 * 2 + 8 * 3 + 1 + 8 + 8 + 1 + 46; // 273, byte-identisch
+}
+
+/// PDA [b"creator", tiktok_user_id] — Gebührenbeteiligung eines Creators (PLAN §14). Adressiert über die TikTok-ID, damit
+/// das Guthaben ohne Wallet ansammelt; `owner` setzt die Bio-Verifikation. Das USDC liegt im eigenen Token-Konto
+/// [b"creator_vault", tiktok_user_id] mit dieser PDA als Authority.
+#[account]
+pub struct Creator {
+    pub tiktok_user_id: u64,   // 8
+    pub owner: Pubkey,         // 32 — Pubkey::default() = unverifiziert
+    pub accrued: u64,          // 8  — Σ Gutschriften
+    pub claimed: u64,          // 8  — Σ Abholungen
+    pub swept: u64,            // 8  — Σ Verfall an die Treasury
+    pub last_accrual_ts: i64,  // 8  — Start der 180-Tage-Frist
+    pub bump: u8,              // 1
+    pub vault_bump: u8,        // 1
+    pub _padding: [u8; 30],    // 30
+}
+
+impl Creator {
+    pub const LEN: usize = 8 + 8 + 32 + 8 + 8 + 8 + 8 + 1 + 1 + 30; // 112
 }
 
 /// PDA [b"position", market, owner]

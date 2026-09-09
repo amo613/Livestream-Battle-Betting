@@ -4,6 +4,8 @@ import { createServer, type ServerResponse } from "node:http";
 import { env } from "@cbm/domain/env";
 import { toWire } from "@cbm/domain/program/signed-tick";
 import type { MarketService } from "../market/service.ts";
+import * as metrics from "../oracle/metrics.ts";
+import { oracleSample } from "../oracle/health.ts";
 import { startRealtime } from "./ws.ts";
 
 export const PORT = env.PORT ?? env.ENGINE_PORT;
@@ -16,7 +18,10 @@ function json(res: ServerResponse, obj: unknown, code = 200) {
 export function startServer(service: MarketService, keeper?: { stats(): string }) {
   const server = createServer((req, res) => {
     const parts = new URL(req.url || "/", "http://x").pathname.split("/").filter(Boolean);
-    if (parts[0] === "health") return json(res, { ok: true, battles: service.summaries().length, markets: service.markets().filter((m) => m.status === "open" || m.status === "suspended").length, rpc: keeper?.stats() ?? null });
+    if (parts[0] === "health") {
+      const snap = metrics.snapshot() as { endpoints: Record<string, unknown> };
+      return json(res, { ok: true, battles: service.summaries().length, markets: service.markets().filter((m) => m.status === "open" || m.status === "suspended").length, rpc: keeper?.stats() ?? null, oracle: oracleSample(snap.endpoints as Parameters<typeof oracleSample>[0]) });
+    }
     // Signierter Tick für buy_with_tick/sell_with_tick (PLAN.md §13); 409 = gerade nicht handelbar, 404 = kein Markt
     if (parts[0] === "api" && parts[1] === "markets" && parts[2] && parts[3] === "tick") {
       const r = service.signedTick(parts[2]);

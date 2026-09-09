@@ -31,6 +31,11 @@ export default async function CreatorsPage() {
               <div className={`display ${styles.rank} ${i < 3 ? '' : 'ghost'}`}>{i + 1}</div>
               <div className={styles.addr}>
                 <Link href={`/c/${c.displayId}`}>@{c.displayId}</Link>
+                {c.verified && (
+                  <span className="chip chip-tag" title="Verified creator" aria-label="Verified creator" role="img">
+                    ✓
+                  </span>
+                )}
                 {c.followers != null && <span className="meta">{fmtCompact(c.followers)}</span>}
               </div>
               <div className={`num ${styles.r} ${styles.pnl}`}>{fmtInt(c.rating)}</div>

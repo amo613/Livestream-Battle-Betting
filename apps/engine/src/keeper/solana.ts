@@ -143,6 +143,7 @@ export class SolanaKeeper implements Keeper {
           try {
             await this.send((ops) => ops.voidMarket(m.battleId, VOID_REASON_CODE.unreachable));
             await this.recordClaims(await this.send((ops) => ops.crankClaims(m.battleId)));
+            await this.creditCreators(m.battleId.toString()).catch((e) => console.warn(`[keeper] stale credit ${m.battleId}: ${firstLine(e)}`)); // Creator-Anteile auch beim Sweep-Void (PLAN §14)
             metrics.inc("keeper_void_stale");
           } catch (e: any) {
             console.warn(`[keeper] stale void ${m.battleId}: ${firstLine(e)}`);
@@ -356,6 +357,24 @@ export class SolanaKeeper implements Keeper {
     metrics.inc("keeper_crank", sigs.length);
     if (sigs.length) console.log(`[keeper] crank ${battleId} ${sigs.length} tx`);
     await this.recordClaims(sigs);
+  }
+
+  /** Creator-Anteile nach dem Settlement (PLAN §14): Markt lesen, ohne Anteile nichts senden, sonst credit_creators; „bereits gutgeschrieben“ zählt als erledigt. */
+  async creditCreators(battleId: string): Promise<"credited" | "already" | "skipped"> {
+    const [m] = await fetchMarketsByIds(this.connection, this.program, [BigInt(battleId)]);
+    if (!m) throw new Error(`Markt ${battleId} nicht auf der Chain`);
+    if (m.creatorsCredited) return "already";
+    if (m.creatorFeesA + m.creatorFeesB === 0n) return "skipped";
+    try {
+      const sig = await this.send((ops) => ops.creditCreators(BigInt(battleId), m.creatorA, m.creatorB));
+      metrics.inc("keeper_credit_creators");
+      console.log(`[keeper] credit_creators ${battleId} A ${m.creatorFeesA} B ${m.creatorFeesB} ${sig.slice(0, 12)}…`);
+      await recordTradesFromChain(this.connection, sig).catch((e) => console.warn(`[keeper] creator events nicht gespeichert ${sig.slice(0, 12)}…: ${firstLine(e)}`));
+      return "credited";
+    } catch (e) {
+      if (firstLine(e).includes("CreatorsAlreadyCredited")) return "already";
+      throw e;
+    }
   }
 
   /** Wer sendet, schreibt: Claim-Events der Crank-Transaktionen ins Read-Model (Portfolio, Leaderboard). */

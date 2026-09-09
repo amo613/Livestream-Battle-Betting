@@ -44,6 +44,9 @@ export interface MarketServiceDeps {
 export type SignedTickReply = { ok: true; signed: SignedTick } | { ok: false; reason: "unknown_market" | "not_tradable" };
 
 const SWEEP_MS = 5_000;
+/** Nachlauf für credit_creators (PLAN §14): DB-Warteschlange alle 2 min, höchstens so viele Versuche je Markt. */
+const CREDIT_SWEEP_MS = 120_000;
+const CREDIT_MAX_ATTEMPTS = 3;
 /** Spiegel-Abgleich mit der Chain: ein RPC-Aufruf für alle offenen Märkte. */
 const RECONCILE_MS = 10_000;
 
@@ -142,6 +145,27 @@ export function startMarketService({ keeper, db, l0, signTick }: MarketServiceDe
     }
   }
 
+  /** Nach jedem Settlement auf der Chain: Claims cranken, dann Creator-Anteile gutschreiben und in der DB abhaken (PLAN §14). */
+  async function afterSettlement(battleId: string) {
+    await keep("crank", keeper.crankClaims(battleId));
+    await creditCreators(battleId);
+  }
+
+  /** Eine Gutschrift versuchen: erledigt (auch „schon gutgeschrieben“/„nichts zu tun“) ⇒ abhaken, sonst Versuch zählen
+   *  (`countAttempt` false, wenn der Nachlauf den Versuch schon beim Beanspruchen gezählt hat). */
+  async function creditCreators(battleId: string, countAttempt = true) {
+    try {
+      const outcome = await keeper.creditCreators(battleId);
+      metrics.inc(outcome === "credited" ? "creators_credited" : "creators_credit_noop");
+      await db.markCreatorsCredited(battleId);
+      if (outcome === "credited") void db.event("creators_credited", battleId, {});
+    } catch (e: any) {
+      metrics.inc("keeper_errors");
+      console.error(`keeper credit_creators ${battleId}: ${e?.message || e}`);
+      if (countAttempt) await db.bumpCreditAttempts(battleId);
+    }
+  }
+
   async function finalizeMarket(r: Rec, s: Settlement) {
     const m = r.mirror!;
     const b = r.state;
@@ -164,7 +188,7 @@ export function startMarketService({ keeper, db, l0, signTick }: MarketServiceDe
         m.void("unreachable");
         void db.market({ ...marketRow(r), resolvedTx: res?.signature ?? null });
         void db.battle(battleRow(r));
-        if (res) void keep("crank", keeper.crankClaims(b.battleId)); // nur wenn der Void auf der Chain steht
+        if (res) void afterSettlement(b.battleId); // nur wenn der Void auf der Chain steht
         metrics.inc("markets_void");
         void db.event("market_void", b.battleId, { reason: "unreachable", intendedWinner: s.winner, onChain: res ? "voided" : "open" });
         pushBattle(r);
@@ -172,7 +196,7 @@ export function startMarketService({ keeper, db, l0, signTick }: MarketServiceDe
         return;
       }
       void db.market({ ...marketRow(r), resolvedTx: res.signature });
-      void keep("crank", keeper.crankClaims(b.battleId));
+      void afterSettlement(b.battleId);
       // Elo nur bei echter Auflösung (Voids nicht) und nur, wenn die DB die aktuellen Ratings geliefert hat
       const rival = rivalIdOf(b)!;
       const ratings = await db.ratings([b.hostUserId, rival]);
@@ -188,7 +212,7 @@ export function startMarketService({ keeper, db, l0, signTick }: MarketServiceDe
       m.void(s.reason);
       const tx = await keep("void", keeper.voidMarket(b.battleId, s.reason));
       void db.market({ ...marketRow(r), resolvedTx: typeof tx === "string" ? tx : null });
-      void keep("crank", keeper.crankClaims(b.battleId)); // Refunds auszahlen, wie bei der Auflösung
+      void afterSettlement(b.battleId); // Refunds auszahlen und Creator-Anteile gutschreiben, wie bei der Auflösung
       metrics.inc("markets_void");
       void db.event("market_void", b.battleId, { reason: s.reason });
     }
@@ -289,6 +313,20 @@ export function startMarketService({ keeper, db, l0, signTick }: MarketServiceDe
     }
   }, SWEEP_MS);
 
+  // Nachlauf: Märkte, deren Gutschrift liegen blieb (Crash, 429 auf allen Keys), aus der DB nachholen
+  let crediting = false;
+  const creditSweep = setInterval(async () => {
+    if (crediting) return;
+    crediting = true;
+    try {
+      // Beanspruchen zählt den Versuch; nur Märkte, die seit mindestens einer Minute abgeschlossen sind (der direkte Weg läuft noch)
+      const due = (await db.claimMarketsAwaitingCreatorCredit(CREDIT_MAX_ATTEMPTS, Date.now() - 60_000)) ?? [];
+      for (const m of due) if (!recs.get(m.battleId)?.mirror?.open) await creditCreators(m.battleId, false);
+    } finally {
+      crediting = false;
+    }
+  }, CREDIT_SWEEP_MS);
+
   // Spiegel an die Chain angleichen (mirror.syncFromChain): Trades, verworfene und verlorene Ticks.
   const reconcile = setInterval(async () => {
     const open = [...recs.values()].filter((r) => r.mirror?.open);
@@ -323,6 +361,7 @@ export function startMarketService({ keeper, db, l0, signTick }: MarketServiceDe
     stop: () => {
       clearInterval(sweep);
       clearInterval(reconcile);
+      clearInterval(creditSweep);
     },
   };
 }

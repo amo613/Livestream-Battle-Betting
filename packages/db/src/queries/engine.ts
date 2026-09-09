@@ -1,6 +1,6 @@
 // Schreibpfade der Engine. Funktionen geben Drizzle-Builder zurück (awaitbar), damit sie ohne DB per
 // .toSQL() geprüft werden können.
-import { inArray, lt, sql } from 'drizzle-orm';
+import { and, eq, inArray, lt, sql } from 'drizzle-orm';
 import type { Creator } from '@cbm/domain/types';
 import { db } from '../client.ts';
 import { battles, creators, events, markets, ticks, vaultSnapshots } from '../schema.ts';
@@ -52,6 +52,17 @@ export const upsertMarket = (m: MarketRow) =>
 export const insertEvent = (type: string, battleId: string | null, payload: unknown, t: number) =>
   db.insert(events).values({ t, type, battleId, payload });
 
+/** Ereignis aus einer Transaktion höchstens einmal (Web und Keeper können dieselbe Signatur ingestieren). */
+export const insertEventOnce = async (type: string, battleId: string | null, payload: { signature: string } & Record<string, unknown>, t: number) => {
+  const [dup] = await db
+    .select({ id: events.id })
+    .from(events)
+    .where(and(eq(events.type, type), sql`${events.payload} ->> 'signature' = ${payload.signature}`, sql`${events.payload} ->> 'creatorId' = ${String(payload.creatorId ?? '')}`))
+    .limit(1);
+  if (dup) return;
+  await db.insert(events).values({ t, type, battleId, payload });
+};
+
 /** Ratings der Creator; fehlende bekommen den Startwert nicht hier, sondern beim Aufrufer (1500). */
 export const getRatings = async (userIds: string[]): Promise<Map<string, number>> => {
   if (!userIds.length) return new Map();
@@ -82,3 +93,27 @@ export const pruneOlderThan = async (beforeMs: number) => {
 /** Vault-Snapshot (alle 5 min vom Keeper), Basis für die APR-Anzeige. */
 export const insertVaultSnapshot = (s: { t: number; ownedLiquidity: bigint; totalShares: bigint; navPerShare: bigint; feePool: bigint; totalLocked: bigint }) =>
   db.insert(vaultSnapshots).values(s).onConflictDoNothing();
+
+// ---- Creator-Beteiligung (PLAN §14): die DB ist die Warteschlange für credit_creators (kein getProgramAccounts) ----
+
+/**
+ * Abgeschlossene Märkte, deren Gutschrift noch aussteht (null) und die noch Versuche übrig haben, älteste zuerst. Der
+ * Aufruf BEANSPRUCHT sie: `credit_attempts` wird atomar erhöht, damit zwei Engine-Prozesse (Redeploy-Überlappung) oder
+ * zwei Läufe dieselbe Gutschrift nicht doppelt anstoßen. Märkte, die gerade erst abgeschlossen wurden, bleiben dem
+ * direkten Weg (afterSettlement) überlassen.
+ */
+export const claimMarketsAwaitingCreatorCredit = async (maxAttempts: number, settledBeforeMs: number, limit = 50): Promise<{ battleId: string; attempts: number }[]> => {
+  const rows = await db.execute(sql`
+    UPDATE ${markets} SET credit_attempts = credit_attempts + 1
+    WHERE battle_id IN (
+      SELECT battle_id FROM ${markets}
+      WHERE status IN ('resolved', 'void') AND creators_credited_ms IS NULL AND credit_attempts < ${maxAttempts} AND updated_ms < ${settledBeforeMs}
+      ORDER BY updated_ms LIMIT ${limit} FOR UPDATE SKIP LOCKED
+    )
+    RETURNING battle_id, credit_attempts`);
+  return (rows.rows as { battle_id: string; credit_attempts: number }[]).map((r) => ({ battleId: r.battle_id, attempts: r.credit_attempts }));
+};
+
+export const markCreatorsCredited = (battleId: string, ms: number) => db.update(markets).set({ creatorsCreditedMs: ms }).where(eq(markets.battleId, battleId));
+
+export const bumpCreditAttempts = (battleId: string) => db.update(markets).set({ creditAttempts: sql`${markets.creditAttempts} + 1` }).where(eq(markets.battleId, battleId));

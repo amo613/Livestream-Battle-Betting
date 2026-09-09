@@ -3,9 +3,13 @@
 // Wer sendet, schreibt. Sonst fehlen Refunds und Auszahlungen im Portfolio (Befund 04.09.2026).
 import type { Connection } from '@solana/web3.js';
 import { BATTLE_PROGRAM_ID, parseBattleEvents, type BattleEvent } from '@cbm/domain/program/client';
+import { insertEventOnce } from './queries/engine.ts';
 import { insertTrades, marketsByPubkeys, type TradeRow } from './queries/web.ts';
 
 const str = (v: unknown) => String(v);
+const CREATOR_EVENTS = new Set(['creatorCredited', 'creatorOwnerSet', 'creatorClaimed', 'creatorSwept']);
+/** Event-Daten (BN, Pubkey) als Strings, damit sie in jsonb passen. */
+const serializable = (d: Record<string, unknown>) => Object.fromEntries(Object.entries(d).map(([k, v]) => [k, v == null || typeof v === 'number' || typeof v === 'boolean' ? v : str(v)]));
 
 /**
  * Reine Abbildung Events → Zeilen. `collateral` ist immer das, was beim Nutzer passiert ist:
@@ -32,6 +36,7 @@ export const rowsFromEvents = (events: BattleEvent[], signature: string, t: numb
         price: Number(d.priceBps),
         tickId: Number(str(d.tickId)),
         t,
+        creatorFee: BigInt(str(d.creatorFee ?? 0)),
       });
     } else if (e.name === 'claimed') {
       const payout = BigInt(str(d.payout));
@@ -60,6 +65,11 @@ export const recordTradesFromChain = async (connection: Connection, signature: s
     for (const m of await marketsByPubkeys(touched).catch(() => [])) winners.set(m.pubkey, (m.winner as 'A' | 'B' | null) ?? null);
   }
   const rows = rowsFromEvents(events, signature, t, (market) => winners.get(market) ?? null);
+  // Creator-Beteiligung (PLAN §14): Gutschriften, Besitzerwechsel, Abholungen und Verfall als Ereignisse (Historie im Besitzer-Panel)
+  for (const e of events) {
+    if (!CREATOR_EVENTS.has(e.name)) continue;
+    await insertEventOnce(e.name, null, { ...serializable(e.data), signature }, t).catch((err: unknown) => console.error(`[ingest] ${e.name}: ${err instanceof Error ? err.message : err}`));
+  }
   // Die Tx ist bestätigt; scheitert nur das Read-Model, bekommt der Aufrufer trotzdem Zeilen und berührte Märkte
   await insertTrades(rows).catch((e: unknown) => console.error(`[ingest] ${signature.slice(0, 12)}…: ${e instanceof Error ? e.message : e}`));
   return { rows, touched };

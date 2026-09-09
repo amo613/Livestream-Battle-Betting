@@ -57,7 +57,16 @@ Alle IDs sind int64: als Strings parsen (`quoteBigInts` in `src/http.ts`). Keine
 **Pipeline (liegt in `apps/engine/src/oracle/`)**
 1. `scanner`: alle 60 s, 15 Regionen × 3 Seiten, Kandidaten = Label „Co-host“ oder genau ein verlinkter User, nach Zuschauern sortiert.
 2. `qualifier`: `room/info` pro Kandidat; Tracker starten, wenn `battle_scores.length ≥ 2 && finished !== 1`. Deckel 50 Tracker; ein Tracker pro `battle_id` (Gegner-Room wird übersprungen).
-3. `tracker`: alle 2 s `room/info` + `battle/info`; gibt typisierte `BattleTick`- und `BattleEvent`-Records aus; schreibt JSONL-Snapshots; übergibt ans nächste Battle im selben Room; stoppt nach 90 s Leerlauf.
+3. `tracker`: `room/info` + `battle/info` je Battle, Intervall nach Restzeit (entschieden 09.09.2026): 2 s bis 60 s Restzeit,
+   500 ms darunter, 250 ms in den letzten 20 s. Gemessen 09.09.2026 an einem laufenden Battle (591 Zuschauer, 60 s, drei
+   Poller parallel): TikTok liefert bei 250 ms frische Stände (48 verschiedene, kleinster Abstand 206 ms, keine Drosselung,
+   Antwortzeit median 260 ms unabhängig vom Intervall); der 2-s-Poller verpasste 23 von 48 Ständen und sah die übrigen im
+   Median 450 ms, im p90 2,6 s später. Verzögerung Änderung → Preis damit rund 0,4 s statt 1,3 s in der Schlussphase, bei
+   rund 65 statt 35 TikTok-Anfragen pro Sekunde (flach 500 ms wären 140/s, flach 250 ms 280/s: Risiko, dass TikTok die
+   Railway-IP auch für room/info sperrt, wie schon beim Feed). Beobachtung: `/health` und Bot `/health` zeigen je Endpunkt
+   und Intervall-Stufe Anfragen, Fehler und Antwortzeit p50/p90 der letzten 5 min; Alarm bei Fehlerquote > 5 %.
+   Gibt typisierte `BattleTick`- und `BattleEvent`-Records aus; übergibt ans nächste Battle im selben Room; Ende per Signal,
+   Uhr oder Verschwinden (§12).
 4. `resolver`: bei `battle_result` → `Resolution{battleId, winnerUserId, scores, endTimeMs, snapshotHash}`; bei Void-Bedingungen → `Void{reason}`. Bestätigungsquellen hängen `endSeenAt` für den Audit-Trail an.
 5. `keeper`: macht aus Ticks `post_tick`- und aus Resolutions `resolve`-/`void`-Transaktionen (§5). Postet einen Tick nur, wenn sich `p_model` um ≥ 1 Punkt bewegt hat oder 5 s vergangen sind.
 
@@ -416,5 +425,151 @@ Railway-Deploy stehen aus. Ergänzung zur Planung: der Keeper sendet Settlement 
 und 3 aus; die interne 429-Wiederholung von web3.js ist abgeschaltet. `suspend`/`resume` sendet der Keeper nicht mehr,
 ein Halt wirkt, indem die Engine keinen Tick signiert.
 
-## 14. Quellen (Details in den Recherche-Notizen vom 2026-09-03/04)
+## 14. Creator-Beteiligung und Profil-Verifikation (besprochen 09.09.2026)
+
+**Ziel.** Creator verdienen an den Handelsgebühren auf ihren eigenen Battles mit, ab dem ersten Tag und ohne dass sie
+uns kennen. Wer sein TikTok-Profil verifiziert, holt sich das Angesammelte per Claim-Button ab. Kein OAuth (TikTok würde
+es nicht erlauben), Verifikation über einen Code in der Bio, wie in web3-equity (`backend/src/routes/creators.ts`,
+`handle-code`/`connect-handle`), nur mit unseren Mitteln: Bio-Abruf über `api-live/user/room` (haben wir), Postgres
+statt Redis, Arcjet statt Hand-Limit.
+
+**Entschieden (09.09.2026)**
+- Gebühr 1,2 % Basis (heute 1,0 %). Split der Basis: 0,7 LPs, 0,2 Treasury, 0,3 Creator, also `creator_fee_share_bps`
+  2500 und `protocol_fee_share_bps` 1667, Rest (5833) LPs.
+- Zurechnung je Trade an den Creator der gehandelten Seite: Kauf oder Verkauf von A ⇒ Creator A. Kein Verteilungs-
+  schlüssel beim Settlement, jeder Creator hat einen direkten Grund, seine Fans auf seine Seite zu holen. Selbsthandel
+  lohnt nicht (1,2 % zahlen, 0,3 % zurück).
+- Eigenes Token-Konto je Creator (PDA aus der TikTok-User-ID), befüllt beim Settlement mit zwei Transfers je Battle, nicht
+  zwei je Trade. Während des Battles bleibt der Creator-Anteil im Collateral-Vault des Markts und wird im Market-Account
+  je Seite mitgezählt.
+- Ansammeln ohne Wallet: der `Creator`-Account ist über die TikTok-ID adressiert, `owner` bleibt leer, bis verifiziert.
+- Abholen nur per Claim-Button durch den eingetragenen `owner`. Keine automatische Auszahlung.
+- Verfall 180 Tage nach der letzten Gutschrift, für alle, auch verifizierte (sonst bleibt USDC für immer stecken).
+  Jedes abgerechnete Battle startet die Frist neu. Verfallenes geht an die Treasury.
+- Sichtbar für alle: Verifiziert-Badge, Teilen-Link, bei unverifizierten Profilen „unclaimed earnings, expire in N days“
+  ohne Betrag. Nur für den Besitzer: verdient gesamt, diese Woche, abgeholt, verfügbar, nächster Verfall.
+- Void (entschieden 09.09.2026): Creator-Anteile werden auch bei einem Void gutgeschrieben, in voller Höhe und nach
+  derselben Seitenzurechnung wie beim Resolve. Begründung: die Gebühren wurden beim Trade gezahlt und bleiben beim Void
+  gezahlt (nur der Einsatz wird erstattet, siehe §1 Void-Regeln), der Handel hat stattgefunden, der Abbruch liegt nicht
+  beim Creator. Ein Creator kann daraus nichts ziehen: ein provozierter Abbruch kostet ihn sein TikTok-Einkommen aus dem
+  Battle, ein Vielfaches des Anteils. Folgen im Detail: `credit_creators` akzeptiert Status Resolved UND Void; der
+  Refund je Position (`claim`, Kostenbasis) ist davon unberührt, weil die Creator-Anteile nie Teil von `collateral_in`
+  waren; `settle_market` bucht beim Void wie bisher nur das Collateral; die Engine crankt `creditCreators` nach jedem
+  Void genauso wie nach jedem Resolve, auch nach einem Void durch den Sweep verwaister Märkte (`voidStaleMarkets`) und
+  nach dem Fallback „Resolve gescheitert ⇒ Void“; im Besitzer-Panel zählt ein Void-Battle als Gutschrift und startet die
+  180-Tage-Frist neu. Einzige Ausnahme: ein Markt ohne einen einzigen Trade hat Anteile 0, dann schreibt der Crank 0 gut
+  und legt trotzdem die Creator-Accounts an (Rent zahlt der Keeper); um Rent für nie gehandelte Märkte zu sparen, ruft der
+  Keeper `credit_creators` für Märkte mit `creator_fees_a + creator_fees_b == 0` gar nicht auf und hakt sie nur in der DB ab
+  (`skipped`).
+
+- Rampe und Split (entschieden 09.09.2026): die Endphasen-Rampe sinkt von 3 % auf 2 % (`fee_ramp_bps` 300 → 200), weil das
+  schnellere Polling in der Schlussphase (§2 Schritt 3) das Latenzfenster von rund 1,3 s auf rund 0,4 s verkleinert; sie
+  bleibt als Puffer gegen Bots mit signiertem TikTok-Stream. Die Creator bekommen 25 % der GESAMTEN Gebühr (Basis plus
+  Rampe), eine Regel für alle: ein Viertel jeder Gebühr geht an den Creator der gehandelten Seite. Im Programm ist das die
+  einfachere Variante (ein Split in `pay_fee`, keine Trennung von Basis und Rampe).
+
+### 14.1 Programm (`programs/battle`)
+
+Accounts, Layouts aus dem Padding, `LEN` bleibt gleich:
+- `Config`: `+ creator_fee_share_bps: u16` (Padding 64 → 62). `update_config` bekommt `creator_fee_share_bps: Option<u16>`;
+  Summe aus Protokoll- und Creator-Anteil ≤ 10 000.
+- `Market`: `+ creator_fees_a: u64, creator_fees_b: u64, creators_credited: bool` (Padding 63 → 46). Die IDs der beiden
+  Creator stehen schon in `creator_a`/`creator_b`.
+- NEU `Creator` (PDA `["creator", tiktok_user_id le]`): `tiktok_user_id u64, owner Pubkey (default = unverifiziert),
+  accrued u64, claimed u64, last_accrual_ts i64, bump u8, vault_bump u8, _padding [u8; 30]`, LEN 104.
+- NEU Token-Konto je Creator (PDA `["creator_vault", tiktok_user_id le]`, `token::authority = creator`), Muster wie die
+  drei Vault-Konten in `init_lp_vault`. Transfers daraus signiert die Creator-PDA (neuer Helfer in `utils/transfer.rs`,
+  Gegenstück zu `usdc_from_vault`).
+
+Gebührenpfad (`utils/vault.rs::pay_fee`): aus der Gebühr zuerst `creator = floor(fee · creator_share)`, dann Protokoll
+(floor), Rest LPs. `creator` verlässt den Collateral-Vault NICHT, sondern erhöht `market.creator_fees_{a|b}` nach der
+Seite des Trades (`buy`/`sell`/`*_with_tick` übergeben die Seite). `Traded` bekommt `creator_fee: u64`.
+
+Instructions (neu):
+- `credit_creators(market)`: Keeper. `init_if_needed` für beide `Creator`-Accounts und beide Token-Konten (Rent zahlt der
+  Keeper, einmalig je Creator, rund 0,002 SOL), Voraussetzung Markt finalisiert (Resolved oder Void, gleich behandelt)
+  und `creators_credited == false` (mit Anteilen 0 setzt das Programm nur das Flag; der Keeper ruft es dann gar nicht erst). Zwei
+  Transfers Collateral-Vault → Creator-Konten (LP-Vault-PDA signiert wie bei `claim`), `accrued += x`,
+  `last_accrual_ts = now`, `creators_credited = true`. Idempotent, Events `CreatorCredited` ×2.
+- `set_creator_owner(tiktok_user_id, owner)`: Keeper oder Admin, nach der Bio-Verifikation. `init_if_needed` (ein Creator
+  kann sich verifizieren, bevor er je in einem Markt war). Überschreiben nur durch den Admin (Support-Fall). Event.
+- `claim_creator()`: Signer == `creator.owner`, zahlt den Kontostand des Creator-Kontos an die USDC-ATA des Owners,
+  `claimed += x`. Event. Ohne `owner` ⇒ `CreatorNotVerified`.
+- `sweep_creator()`: Admin oder Keeper, nur wenn `now − last_accrual_ts ≥ 180 d` und Kontostand > 0: Rest an die
+  Treasury. Event. Konstante `CREATOR_EXPIRY_S = 180 · 86 400`.
+Settlement (`settle_market`) bleibt unverändert: `collateral_in` enthält die Creator-Anteile nicht. Solvenz-Invariante I1
+wird zu `collateral_vault == Σ (collateral_in + creator_fees_a + creator_fees_b)` über nicht gutgeschriebene Märkte; neu
+I9: Σ Creator-Konten == Σ (accrued − claimed − swept). CU: Trades +0, `credit_creators` ≈ 2 Transfers + 4 `init_if_needed`.
+
+### 14.2 Engine
+
+- `Keeper.creditCreators(battleId)` im Anschluss an `crankClaims` (Resolve und Void), dieselbe Ausweich-Logik über die
+  Keys. Nachlauf alle 2 min über die DB als Warteschlange (`markets.creators_credited_ms` null und `credit_attempts` < 3):
+  kein getProgramAccounts, denn alle je abgeschlossenen Märkte tragen das Flag false. Märkte von vor dem Feature bekommen in
+  der Migration `creators_credited_ms = 0` (nichts zu tun). Umgesetzt 09.09.2026: `service.ts` `afterSettlement`/`creditCreators`,
+  `keeper.creditCreators` liest den Markt und liefert `credited`, `already` oder `skipped`; auch der Sweep verwaister Märkte
+  schreibt nach dem Void gut.
+- `RecordingKeeper`-Tests: nach jedem Settlement genau ein `creditCreators`, keins bei offenem Markt.
+
+### 14.3 Datenbank (`packages/db`, Migration 0003)
+
+- `creators`: `+ owner_privy_user text, owner_wallet text, verified_ms bigint`. Badge und Besitzer-Panel lesen das.
+- NEU `creator_claims (privy_user pk, creator_user_id, handle, code, expires_ms, attempts)`: der laufende Verifikationsversuch
+  eines Nutzers (einer je Nutzer, 30 min).
+- `trades`: `+ creator_fee` aus dem `Traded`-Event (Statistik „diese Woche verdient“ ohne Chain-Scan). Ingest liest zusätzlich
+  `CreatorCredited`, `CreatorClaimed`, `CreatorSwept` in `events` (Historie im Besitzer-Panel). Kontostände kommen NUR von
+  der Chain (`fetchCreator`), nie aus der DB (eine Quelle je Fakt, CLAUDE.md).
+
+### 14.4 Web
+
+- `/account`, Abschnitt „Creator profile“: Handle eingeben → Code anzeigen (`cbm-` + 8 Zeichen aus `a-z2-9` ohne l, o, 0, 1;
+  passt in die 80 Zeichen der TikTok-Bio) → „Verify“ → Status. Routen `POST /api/creators/claim/code` und
+  `POST /api/creators/claim/verify`, beide hinter Privy-Login und Arcjet `tokenBucket` 5 je 30 min je Privy-Nutzer
+  (Muster `faucetLimiter`). Verify: `fetchTikTokProfile(handle)` (exakter Handle, liefert User-ID und Bio), Code
+  case-insensitiv in der Bio, dann `upsertCreatorProfile`, `set_creator_owner` mit dem Payer (die Web-App hat ihn für den
+  Faucet), `creators.owner_*` schreiben, `creator_claims` löschen. Owner-Wallet = embedded Wallet des Nutzers
+  (`primaryViewerWallet`). Gehört das Profil schon einem anderen Nutzer ⇒ 409.
+- `/c/<handle>`: Badge; für den Besitzer ein Panel aus `fetchCreator` (accrued, claimed, verfügbar, letzte Gutschrift,
+  Verfall in N Tagen) mit „Claim earnings“ (Tx-Kind `claim_creator`, Owner signiert per Privy, `signer: 'owner'`) und
+  „Share your page“ (Link kopieren). Für alle bei unverifizierten Profilen mit Guthaben: „unclaimed earnings, expire in N
+  days“ ohne Betrag. `/creators` und Suche zeigen das Badge.
+- Domain: `fetchCreator(userId)` in `reader.ts`, Builder `buildClaimCreator`, Ix-Builder für die vier Instructions,
+  `CONFIG_PARAMS` mit `feeBaseBps 120, protocolFeeShareBps 1667, creatorFeeShareBps 2500`, Code-Generator und Bio-Prüfung
+  als reine Funktionen in `domain/tiktok/verify.ts`.
+
+### 14.5 Tests (Pflicht)
+
+- LiteSVM: Dreiteilung der Gebühr mit Handrechnung (100 tUSDC Kauf ⇒ Gebühr 1,2; Creator 0,3, Treasury 0,2, LPs 0,7,
+  Rundung floor beim Creator- und Protokollanteil, Rest LPs); Zurechnung je Seite über mehrere Trades beider Seiten;
+  `credit_creators` nach Resolve und nach Void mit zwei Transfers und identischen Beträgen je Seite, zweiter Aufruf ohne
+  Wirkung, Markt ohne Trades setzt nur das Flag; Void-Refund der Positionen bleibt exakt die Kostenbasis;
+  `set_creator_owner` nur Keeper/Admin, Überschreiben nur Admin; `claim_creator` nur Owner, ohne Owner
+  `CreatorNotVerified`, zweiter Claim zahlt 0; `sweep_creator` erst ab 180 Tagen (Uhr vorstellen), auch bei gesetztem
+  Owner, davor `NotExpired`; Invarianten I1 (neu) und I9 nach jedem Schritt; bestehende Suite unverändert grün.
+- Domain: Code-Format und Bio-Prüfung (Groß/Klein, Code als Teil eines Worts, fehlender Code).
+- Web (Vitest): Claim-Routen mit gefälschtem Profil-Abruf: falscher Code, abgelaufener Code, Profil gehört anderem Nutzer,
+  Erfolg schreibt Owner; Rate-Limit-Antwort 429.
+- Engine: `creditCreators` nach Resolve, nach Void, nach dem Void-Fallback eines gescheiterten Resolves und nach dem Sweep
+  verwaister Märkte im Service- bzw. Keeper-Test, Nachlauf-Regel in `rules.test.ts`.
+- Devnet: `devnet-smoke.ts` um Trades beider Seiten, `credit_creators`, `set_creator_owner`, `claim_creator` erweitern.
+
+### 14.6 Deploy-Reihenfolge und Aufwand
+
+1. Programm-Upgrade (neue Accounts, Felder aus dem Padding; Binärgröße wächst, vorher `extend`), IDL-Sync, LiteSVM grün.
+2. `update_config` per Script (`scripts/update-config.ts`, neu): `fee_base_bps 120`, `fee_ramp_bps 200`,
+   `protocol_fee_share_bps 1667`, `creator_fee_share_bps 2500`. Ab diesem Block gilt der neue Split für alle Trades.
+3. DB-Migration 0003 auf Neon.
+4. Engine und Web aus demselben Commit (kein Übergangsfenster: Trades brauchen kein neues Format, nur der Crank kommt dazu).
+5. Bestehende offene Märkte beim Upgrade haben `creator_fees` 0 und `creators_credited` false ⇒ der Crank schreibt 0 gut,
+   harmlos.
+Aufwand rund vier Tage: Programm und Tests zwei, Engine und DB ein halber, Web und Verifikation eineinhalb.
+
+**Stand 09.09.2026:** umgesetzt (Programm mit 4 Instructions und 8 LiteSVM-Tests inkl. Handrechnung der Dreiteilung, Void,
+Besitzer-Regeln, Claim, Verfall; Engine-Crank mit DB-Nachlauf; Migration 0003; Web-Verifikation mit Arcjet, Creator-Seite mit
+Badge, Besitzer-Panel, Claim und Teilen-Link; `scripts/update-config.ts`; Smoke um credit/set_owner/claim erweitert).
+
+**Rechtliche Anmerkung:** verdienende Creator sind Partner eines Vorhersagemarkts. Für Spielgeld unerheblich, vor
+Echtgeld Teil des Gates aus §9.
+
+## 15. Quellen (Details in den Recherche-Notizen vom 2026-09-03/04)
 Paradigm pm-AMM (2024) und Moallemi et al. (arXiv 2607.17428, 2026); Stern (JASA 1994); Azuro-vAMM- und Cash-out-Doku; Betfair In-Play-Verzögerung; Solana-Fees/Compute-Doku; Anchor-1.0-Notizen; Phantom-Connect-Doku; Kora (Solana Foundation); Helius Commitment Levels; GGL zu Polymarket (2025); Taylor Wessing (2026); Liveline-Repo; Design-Referenzen (Linear, Vercel Geist, Stripe, Polymarket, Kalshi, Hyperliquid, Robinhood, Twitch „Beyond Purple“, Flashscore, Sofascore); KI-Slop-Merkmale (Developers Digest 2026-04, Solo Design 2026-06, 925 Studios 2026-03).

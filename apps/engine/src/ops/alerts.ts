@@ -14,9 +14,27 @@ export interface OpsSample {
   feedRequests5m: number;
   feedErrors5m: number;
   feedLastError: string | null;
+  /** Oracle-Polling (room_info + battle_info) der letzten 5 Minuten, je Stufe und gesamt */
+  oracle: OracleSample;
 }
 
-export type AlertKey = "discovery" | "rpc429" | "ticks" | "feed";
+export interface OracleTier {
+  requests: number;
+  errors: number;
+  p50: number | null;
+  p95: number | null;
+}
+
+export interface OracleSample {
+  requests5m: number;
+  errors5m: number;
+  lastError: string | null;
+  tiers: Record<"2000" | "500" | "250", OracleTier>;
+}
+
+export const emptyOracle = (): OracleSample => ({ requests5m: 0, errors5m: 0, lastError: null, tiers: { "2000": { requests: 0, errors: 0, p50: null, p95: null }, "500": { requests: 0, errors: 0, p50: null, p95: null }, "250": { requests: 0, errors: 0, p50: null, p95: null } } });
+
+export type AlertKey = "discovery" | "rpc429" | "ticks" | "feed" | "oracle";
 
 export interface AlertState {
   active: Record<AlertKey, boolean>;
@@ -24,13 +42,16 @@ export interface AlertState {
   samples: OpsSample[];
 }
 
-export const emptyAlertState = (): AlertState => ({ active: { discovery: false, rpc429: false, ticks: false, feed: false }, samples: [] });
+export const emptyAlertState = (): AlertState => ({ active: { discovery: false, rpc429: false, ticks: false, feed: false, oracle: false }, samples: [] });
 
 const KEEP = 6;
 export const DISCOVERY_ZERO_SCANS = 3;
 export const RPC429_PER_5MIN = 20;
 export const TICKS_SILENT_MIN = 2;
 export const FEED_ERROR_RATE = 0.5;
+/** Oracle-Polling: ab dieser Fehlerquote (mindestens ORACLE_MIN_REQUESTS in 5 min) Alarm, Beobachtung für die Staffelung (§2). */
+export const ORACLE_ERROR_RATE = 0.05;
+export const ORACLE_MIN_REQUESTS = 20;
 
 const fmt = (n: number) => n.toLocaleString("en-US");
 
@@ -69,6 +90,11 @@ export const evaluate = (state: AlertState, sample: OpsSample): { state: AlertSt
   const feedBad = sample.feedRequests5m >= 5 && sample.feedErrors5m / sample.feedRequests5m >= FEED_ERROR_RATE;
   flip("feed", feedBad, `Feed: ${sample.feedErrors5m}/${sample.feedRequests5m} requests failed in 5 min (${sample.feedLastError ?? "unknown"}). Check the Webshare proxy.`, `Feed: errors cleared.`);
 
+  // Oracle: Fehlerquote von room_info + battle_info (TikTok könnte die Railway-IP drosseln, wenn die Schlussphase schneller pollt)
+  const o = sample.oracle;
+  const oracleBad = o.requests5m >= ORACLE_MIN_REQUESTS && o.errors5m / o.requests5m >= ORACLE_ERROR_RATE;
+  flip("oracle", oracleBad, `Oracle: ${o.errors5m}/${fmt(o.requests5m)} room/battle requests failed in 5 min (${o.lastError ?? "unknown"}). TikTok may be throttling the engine IP.`, `Oracle: error rate back under ${ORACLE_ERROR_RATE * 100} %.`);
+
   return { state: { active, samples }, messages };
 };
 
@@ -79,5 +105,7 @@ export const healthText = (s: OpsSample, battles: number, uptimeS: number, activ
     `Last scan: ${fmt(s.roomsSeen)} rooms (${s.scanRuns} scans)`,
     `Ticks applied ${fmt(s.ticksSent)} · 429 total ${fmt(s.rpc429)}`,
     `Feed 5 min: ${s.feedRequests5m} requests, ${s.feedErrors5m} errors${s.feedLastError ? ` (${s.feedLastError})` : ""}`,
+    `Oracle 5 min: ${fmt(s.oracle.requests5m)} requests, ${s.oracle.errors5m} errors${s.oracle.lastError ? ` (${s.oracle.lastError})` : ""}`,
+    ...(Object.entries(s.oracle.tiers) as [string, OracleTier][]).filter(([, t]) => t.requests > 0).map(([tier, t]) => `  ${tier} ms: ${fmt(t.requests)} req, ${t.errors} err, p50 ${t.p50 ?? "-"} ms, p95 ${t.p95 ?? "-"} ms`),
     activeAlerts.length ? `Active alerts: ${activeAlerts.join(", ")}` : "No active alerts",
   ].join("\n");

@@ -9,6 +9,7 @@ import {
 import { LAMPORTS_PER_SOL, PublicKey, SystemProgram, Transaction, type Connection } from '@solana/web3.js';
 import {
   buyWithTickIx,
+  claimCreatorIx,
   claimIx,
   claimLpFeesIx,
   configPda,
@@ -128,4 +129,11 @@ export const buildClaimLpFees = async (ctx: BuildContext, owner: PublicKey) => {
     await claimLpFeesIx(ctx.program, owner, ata),
   );
   return finish(ctx, tx, owner);
+};
+
+/** Creator holt sein Guthaben ab (PLAN §14); der Owner signiert (Privy), ATA wird bei Bedarf angelegt. */
+export const buildClaimCreator = async (ctx: BuildContext, owner: PublicKey, tiktokUserId: bigint): Promise<Built> => {
+  const ata = ownerAta(ctx.usdcMint, owner);
+  const ix = await claimCreatorIx(ctx.program, owner, tiktokUserId, ata);
+  return finish(ctx, new Transaction().add(createAssociatedTokenAccountIdempotentInstruction(owner, ata, owner, ctx.usdcMint), ix), owner);
 };

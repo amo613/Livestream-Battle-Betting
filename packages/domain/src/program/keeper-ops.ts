@@ -3,7 +3,7 @@
 import { getAssociatedTokenAddressSync } from '@solana/spl-token';
 import { ComputeBudgetProgram, Keypair, PublicKey, Transaction, type Connection } from '@solana/web3.js';
 import { sendAndConfirmByPolling } from '../solana/confirm.ts';
-import { claimIx, marketPda, openMarketIx, postTickIx, resolveIx, setHaltIx, voidMarketIx, type BattleProgram, type OpenMarketArgs, type TickArgs } from './client.ts';
+import { claimIx, creditCreatorsIx, marketPda, openMarketIx, postTickIx, resolveIx, setCreatorOwnerIx, setHaltIx, voidMarketIx, type BattleProgram, type OpenMarketArgs, type TickArgs } from './client.ts';
 import { fetchPositions, type PositionView } from './reader.ts';
 
 export interface KeeperOps {
@@ -14,6 +14,10 @@ export interface KeeperOps {
   voidMarket(battleId: bigint, reason: number): Promise<string>;
   /** Claims für alle offenen Positionen des Markts, 8 je Transaktion. Liefert Signaturen. `positions` spart das getProgramAccounts, wenn der Aufrufer sie schon hat. */
   crankClaims(battleId: bigint, positions?: PositionView[]): Promise<string[]>;
+  /** Creator-Anteile eines abgeschlossenen Markts überweisen (PLAN §14); Signatur. */
+  creditCreators(battleId: bigint, creatorA: bigint, creatorB: bigint): Promise<string>;
+  /** Besitzer-Wallet nach der Bio-Verifikation eintragen. */
+  setCreatorOwner(tiktokUserId: bigint, owner: PublicKey): Promise<string>;
 }
 
 const PRIORITY_FEE_MICROLAMPORTS = 20_000;
@@ -29,6 +33,8 @@ export const createKeeperOps = (connection: Connection, program: BattleProgram, 
     setHalt: async (battleId, halted) => send([await setHaltIx(program, keeper.publicKey, battleId, halted)]),
     resolve: async (battleId, winner, scoreA, scoreB, endMs) => send([await resolveIx(program, keeper.publicKey, battleId, winner, scoreA, scoreB, endMs)]),
     voidMarket: async (battleId, reason) => send([await voidMarketIx(program, keeper.publicKey, battleId, reason)]),
+    creditCreators: async (battleId, creatorA, creatorB) => send([await creditCreatorsIx(program, keeper.publicKey, battleId, creatorA, creatorB, usdcMint)]),
+    setCreatorOwner: async (tiktokUserId, owner) => send([await setCreatorOwnerIx(program, keeper.publicKey, tiktokUserId, owner, usdcMint)]),
     crankClaims: async (battleId, known) => {
       const market = marketPda(battleId);
       const positions = known ?? (await fetchPositions(connection, program, { market }));

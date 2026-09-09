@@ -77,6 +77,8 @@ der minimale Code, der funktioniert.
 - RPC-Keys sind getrennt: Key 1, 2 und 3 gehören dem Keeper (Key 1 alles, 2 und 3 nur als Ausweich bei 429), Key 4 exklusiv der
   Web-App für Nutzer-Transaktionen (`solanaDevnetTxRpcUrl()`). Nie mischen, jeder Key hat sein Limit.
   Markt-Deckel `KEEPER_MAX_OPEN` (Railway: 28; bei 30 kamen zu oft 429), Tracking-Deckel = Markt-Deckel + 10.
+  Gebührenparameter leben im Config-Account UND in `CONFIG_PARAMS` (Spiegel, Web-Quote): nach jeder Änderung
+  `scripts/update-config.ts` fahren, sonst weichen Quote und Chain ab.
 - Web-App lokal auf Port 3200, Engine (WebSocket + History-Route, keine UI) auf 3210. Privy Allowed Origins: `http://localhost:3200`
   und die Railway-Domain.
 
@@ -98,7 +100,9 @@ der minimale Code, der funktioniert.
   Market-Service schließt den Spiegel vor dem Chain-Aufruf, entfernt das Battle nach `closed` (letzte Nachricht ist
   `removed`, der Browser ignoriert spätere Pushes) und räumt als Netz nach 2 min ohne Aktivität. Regeln in
   `domain/rules/market.ts` (`isBattleOver`, `closeReason`).
-- Programm-Stand Slot 494014351 (06.09.2026): Vault führt `open_exposure_usd` (NAV = owned − open_exposure), Position
+- Programm-Stand Slot 495824424 (09.09.2026, Creator-Beteiligung: `credit_creators`, `set_creator_owner`, `claim_creator`,
+  `sweep_creator`, 805 KB nach `extend` um 160 KB). Davor Slot 495158628 (08.09.2026, Pull-Oracle: `buy_with_tick`/`sell_with_tick`).
+  Davor Slot 494014351 (06.09.2026): Vault führt `open_exposure_usd` (NAV = owned − open_exposure), Position
   trägt `rent_payer` (Rent geht beim Claim-Crank an den Session-Key zurück), Sell prüft den Hausdeckel,
   Resolve prüft Winner gegen Scores, Handel schließt per Uhr bei τ < 8 s. Die Sprung-Pause (Δlead > 25 %) ist
   komplett raus, in Engine, Domain und Programm; `post_tick` pausiert nur noch bei τ < 8 s.
@@ -123,6 +127,13 @@ der minimale Code, der funktioniert.
   Kreuzprobe in `tests/battle`. Abgelaufener Tick ⇒ die Web-App holt einmal frisch (`execute.ts`). Settlement-Sends
   laufen auf Key 1, bei 429 auf Key 2 und 3 (`keeper/rules.ts` `acrossLanes`), web3.js-Retry bei 429 ist aus.
   `buy`/`sell`/`post_tick` bleiben ein Upgrade lang für den Umstieg.
+- Creator-Beteiligung (09.09.2026, PLAN.md §14): Gebühr 1,2 % Basis + bis 2 % Rampe, je Gebühr 25 % an den Creator der
+  gehandelten Seite (bleibt bis `credit_creators` im Collateral-Vault, Zähler je Seite im Market), 16,67 % Treasury, Rest LPs.
+  `Creator`-Account und Token-Konto je TikTok-ID, `set_creator_owner` nach der Bio-Verifikation (`/account`, Code `cbm-…`,
+  `api-live/user/room`, Arcjet 5 je 30 min), `claim_creator` nur durch den Besitzer, `sweep_creator` nach 180 Tagen ohne
+  Gutschrift. Engine crankt die Gutschrift nach jedem Settlement, Nachlauf über die DB (`creators_credited_ms`).
+  Kontostände kommen NUR von der Chain (`fetchCreator`). Poll-Takt nach Restzeit: 2 s, 500 ms unter 60 s, 250 ms unter 20 s
+  (`oracle/poll-rate.ts`), Metriken je Stufe in `/health` und Bot `/health`, Alarm ab 5 % Fehlern.
 
 ## Tests sind Pflicht, nicht Kür
 - Jede Formel und jede Regel in `packages/domain` hat einen Test mit handgerechneten Erwartungswerten

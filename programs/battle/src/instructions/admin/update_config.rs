@@ -21,6 +21,7 @@ pub(crate) fn handler(
     fee_ramp_bps: Option<u16>,
     e_max_bps: Option<u16>,
     protocol_fee_share_bps: Option<u16>,
+    creator_fee_share_bps: Option<u16>,
 ) -> Result<()> {
     let c = &mut ctx.accounts.config;
     if let Some(k) = keeper_authority {
@@ -48,5 +49,10 @@ pub(crate) fn handler(
         require!(v <= 10_000, BattleError::InvalidParam);
         c.protocol_fee_share_bps = v;
     }
+    if let Some(v) = creator_fee_share_bps {
+        c.creator_fee_share_bps = v;
+    }
+    // Creator- und Protokollanteil zusammen dürfen die Gebühr nicht übersteigen (Rest sind die LPs)
+    require!(c.protocol_fee_share_bps as u32 + c.creator_fee_share_bps as u32 <= 10_000, BattleError::InvalidParam);
     Ok(())
 }

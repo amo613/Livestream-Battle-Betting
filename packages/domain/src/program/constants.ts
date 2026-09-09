@@ -22,11 +22,16 @@ export const VAULT_PARAMS = {
   minDepositUsd: 10_000_000n, // 10 tUSDC
 } as const;
 
+/** Gebühren seit dem Creator-Split (PLAN §14, 09.09.2026): 1,2 % Basis + bis 2 % Rampe; je Gebühr 25 % Creator, 16,67 % Treasury, Rest LPs. */
 export const CONFIG_PARAMS = {
-  protocolFeeShareBps: 2_000, // 20 % der Handelsgebühren an die Treasury, 80 % an LPs
-  feeBaseBps: 100,
-  feeRampBps: 300,
+  protocolFeeShareBps: 1_667,
+  creatorFeeShareBps: 2_500,
+  feeBaseBps: 120,
+  feeRampBps: 200,
   eMaxBps: 4_000,
 } as const;
+
+/** Creator-Guthaben verfällt 180 Tage nach der letzten Gutschrift (constants.rs CREATOR_EXPIRY_S). */
+export const CREATOR_EXPIRY_S = 180 * 86_400;
 
 export const MARKET_L0_E6 = 1_000_000_000n; // 1.000 tUSDC Tiefe je Markt

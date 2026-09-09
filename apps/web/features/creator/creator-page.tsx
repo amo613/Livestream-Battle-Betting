@@ -2,6 +2,7 @@
 import Link from 'next/link';
 import type { CreatorPage } from '../../lib/api-types.ts';
 import { fmtCompact, fmtDateTime, fmtE6Signed, fmtInt, pnlClass } from '../../lib/fmt.ts';
+import { CreatorEarningsPanel } from './creator-earnings.tsx';
 import { LiveNow } from './live-now.tsx';
 import styles from './creator.module.css';
 
@@ -12,7 +13,8 @@ const OUTCOME: Record<string, { text: string; cls: string }> = {
 };
 
 export function CreatorView({ data }: { data: CreatorPage }) {
-  const { creator, rank, record, myPnlE6, battles } = data;
+  const { creator, rank, record, myPnlE6, battles, earnings, earningsUnavailable, unclaimedExpiresInDays } = data;
+  const days = (n: number) => `${n} ${n === 1 ? 'day' : 'days'}`;
   const rate = record.winRate == null ? '–' : `${Math.round(record.winRate * 100)} %`;
   const streak = record.streak === 0 ? '–' : record.streak > 0 ? `W${record.streak}` : `L${-record.streak}`;
   return (
@@ -26,7 +28,14 @@ export function CreatorView({ data }: { data: CreatorPage }) {
           </span>
         )}
         <div className={styles.title}>
-          <h1 className="display display-l">{creator.nickname || creator.displayId}</h1>
+          <h1 className="display display-l">
+            {creator.nickname || creator.displayId}
+            {creator.verified && (
+              <span className="chip chip-tag" style={{ marginLeft: 10, verticalAlign: 'middle' }} title="Verified creator: earns from trading fees on their battles">
+                ✓ verified
+              </span>
+            )}
+          </h1>
           <div className="meta">
             <a href={`https://www.tiktok.com/@${creator.displayId}/live`} target="_blank" rel="noreferrer">
               @{creator.displayId}
@@ -35,8 +44,20 @@ export function CreatorView({ data }: { data: CreatorPage }) {
           </div>
           {creator.bio && <p className={styles.bio}>{creator.bio}</p>}
           <LiveNow userId={creator.userId} />
+          {unclaimedExpiresInDays != null && (
+            <div className="meta" style={{ marginTop: 6 }}>
+              This creator has unclaimed earnings that expire in {days(unclaimedExpiresInDays)}. Is this you? Verify your profile on <Link href="/account">/account</Link>.
+            </div>
+          )}
         </div>
       </header>
+
+      {earnings && <CreatorEarningsPanel creatorId={creator.userId} handle={creator.displayId} ownerAddress={earnings.ownerAddress} earnings={earnings} />}
+      {earningsUnavailable && (
+        <section className="panel" aria-label="Your creator earnings">
+          <span className="neg">Your earnings could not be read from the chain right now. Reload in a moment.</span>
+        </section>
+      )}
 
       <div className="strip">
         <div>

@@ -1,3 +1,4 @@
+pub mod credit_creators;
 pub mod open_market;
 pub mod post_tick;
 pub mod resolve;

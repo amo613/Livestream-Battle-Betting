@@ -6,9 +6,9 @@ import { Connection, PublicKey, Transaction } from '@solana/web3.js';
 import { env, solanaDevnetRpcUrl } from '../packages/domain/src/env.ts';
 import { MARKET_L0_E6, SIDE, createBattleProgram, fromE6 } from '../packages/domain/src/program/client.ts';
 import { createKeeperOps } from '../packages/domain/src/program/keeper-ops.ts';
-import { fetchMarket, fetchPositions, fetchVault } from '../packages/domain/src/program/reader.ts';
+import { fetchCreator, fetchMarket, fetchPositions, fetchVault } from '../packages/domain/src/program/reader.ts';
 import { signTick } from '../packages/domain/src/program/signed-tick.ts';
-import { buildBuyWithTick, buildSellWithTick } from '../packages/domain/src/program/tx.ts';
+import { buildBuyWithTick, buildClaimCreator, buildSellWithTick } from '../packages/domain/src/program/tx.ts';
 import { sendAndConfirmByPolling } from '../packages/domain/src/solana/confirm.ts';
 import { loadPayer } from '../packages/domain/src/solana/payer.ts';
 import { marketPda } from '../packages/domain/src/program/client.ts';
@@ -73,6 +73,24 @@ const main = async () => {
   t('crank claims');
   const sigs = await ops.crankClaims(battleId);
   t(`  ${sigs.length} tx`);
+
+  // Creator-Beteiligung (PLAN §14): Anteile gutschreiben, Besitzer setzen, abholen
+  t('credit_creators');
+  m = (await fetchMarket(program, battleId))!;
+  t(`  creator fees A ${fromE6(m.creatorFeesA)} · B ${fromE6(m.creatorFeesB)} (Trades nur auf A ⇒ B = 0)`);
+  await ops.creditCreators(battleId, 111n, 222n);
+  const creatorA = (await fetchCreator(connection, program, 111n))!;
+  t(`  creator 111: accrued ${fromE6(creatorA.accrued)} · available ${fromE6(creatorA.available)} · owner ${creatorA.owner ?? 'none'}`);
+  if (creatorA.available !== m.creatorFeesA) throw new Error(`Smoke fehlgeschlagen: creator vault ${creatorA.available} ≠ fees ${m.creatorFeesA}`);
+  t('set_creator_owner 111 → payer, dann claim_creator');
+  await ops.setCreatorOwner(111n, payer.publicKey);
+  const usdcBefore = (await connection.getTokenAccountBalance(payerUsdc)).value.amount;
+  const claimTx = await buildClaimCreator(ctx, payer.publicKey, 111n);
+  await sendAndConfirmByPolling(connection, Transaction.from(Buffer.from(claimTx.transaction, 'base64')), [payer]);
+  const usdcAfter = (await connection.getTokenAccountBalance(payerUsdc)).value.amount;
+  const after = (await fetchCreator(connection, program, 111n))!;
+  t(`  claimed ${fromE6(BigInt(usdcAfter) - BigInt(usdcBefore))} · creator available now ${fromE6(after.available)} · claimed total ${fromE6(after.claimed)}`);
+  if (BigInt(usdcAfter) - BigInt(usdcBefore) !== m.creatorFeesA || after.available !== 0n) throw new Error('Smoke fehlgeschlagen: claim_creator');
   pos = await fetchPositions(connection, program, { market: marketPda(battleId) });
   const v = (await fetchVault(program))!;
   t(`  offene Positionen ${pos.length} · vault owned ${fromE6(v.ownedLiquidity)} · locked ${fromE6(v.totalLocked)} · fee pool ${fromE6(v.feePool)} · house pnl ${fromE6(v.cumHousePnl)}`);

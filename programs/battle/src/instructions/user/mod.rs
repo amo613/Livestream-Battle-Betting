@@ -1,6 +1,7 @@
 pub mod buy;
 pub mod buy_with_tick;
 pub mod claim;
+pub mod claim_creator;
 pub mod create_session;
 pub mod revoke_session;
 pub mod sell;

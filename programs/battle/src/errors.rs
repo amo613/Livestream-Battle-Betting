@@ -64,4 +64,10 @@ pub enum BattleError {
     InvalidTickSignature,
     #[msg("Signed tick belongs to another market")]
     TickMarketMismatch,
+    #[msg("Creator is not verified: no owner set")]
+    CreatorNotVerified,
+    #[msg("Creator balance has not expired yet")]
+    CreatorNotExpired,
+    #[msg("Creator shares of this market were already credited")]
+    CreatorsAlreadyCredited,
 }

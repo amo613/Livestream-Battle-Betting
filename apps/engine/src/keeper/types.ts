@@ -19,6 +19,8 @@ export interface Keeper {
   voidMarket(battleId: string, reason: VoidReason): Promise<string | null>;
   /** Claims nach Auflösung in Batches auszahlen. */
   crankClaims(battleId: string): Promise<void>;
+  /** Creator-Anteile eines abgeschlossenen Markts überweisen (PLAN §14). `skipped`: keine Anteile (kein Trade), nichts zu tun. */
+  creditCreators(battleId: string): Promise<"credited" | "already" | "skipped">;
   /** RPC-Zähler pro Key und Methode als Text (Health, Ops-Bot). */
   stats(): string;
   /** Beim Herunterfahren: laufende Auflösungen/Voids bis zu `timeoutMs` abwarten, damit Gewinner ausgezahlt statt erstattet werden. */

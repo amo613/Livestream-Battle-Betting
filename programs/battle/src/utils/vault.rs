@@ -33,14 +33,17 @@ pub fn nav_per_share_e6(vault: &LpVault) -> Result<u64> {
 pub struct FeeSplit {
     pub lp: u64,
     pub protocol: u64,
+    /// Creator der gehandelten Seite (PLAN §14): bleibt bis credit_creators im collateral_vault
+    pub creator: u64,
     /// keine Anteile ⇒ LP-Anteil in owned (liquidity_vault) statt fee_vault
     pub lp_to_owned: bool,
 }
 
-/// Bucht eine Handelsgebühr: Protokoll-Anteil (floor) an die Treasury, Rest an die LPs.
+/// Bucht eine Handelsgebühr: Creator-Anteil (floor, bleibt im Markt), Protokoll-Anteil (floor) an die Treasury, Rest an die LPs.
 pub fn book_fee(vault: &mut LpVault, config: &Config, fee: u64) -> Result<FeeSplit> {
+    let creator = bps_floor(fee, config.creator_fee_share_bps)?;
     let protocol = bps_floor(fee, config.protocol_fee_share_bps)?;
-    let lp = sub_u64(fee, protocol)?;
+    let lp = sub_u64(sub_u64(fee, creator)?, protocol)?;
     let lp_to_owned = vault.total_shares == 0;
     if lp_to_owned {
         vault.owned_liquidity_usd = add_u64(vault.owned_liquidity_usd, lp)?;
@@ -52,7 +55,7 @@ pub fn book_fee(vault: &mut LpVault, config: &Config, fee: u64) -> Result<FeeSpl
         vault.fee_pool_usd = add_u64(vault.fee_pool_usd, lp)?;
     }
     vault.cum_fees_usd = vault.cum_fees_usd.saturating_add(fee);
-    Ok(FeeSplit { lp, protocol, lp_to_owned })
+    Ok(FeeSplit { lp, protocol, creator, lp_to_owned })
 }
 
 pub fn pending_lp_fees(vault: &LpVault, shares: u64, checkpoint: u128) -> Result<u64> {
@@ -124,7 +127,8 @@ mod tests {
             default_curve_type: 0,
             paused: false,
             bump: 0,
-            _padding: [0; 64],
+            creator_fee_share_bps: 0,
+            _padding: [0; 62],
         }
     }
 
@@ -191,12 +195,26 @@ mod tests {
             l0: 0, l: 0, r_a: 0, r_b: 0, p_model_bps: 0, p_pool_bps: 0, tick_id: 0, tau_s: 0, duration_s: 0,
             start_ms: 0, end_ms: 0, shares_out_a: 190_909_090, shares_out_b: 0, collateral_in: 99_000_000,
             cost_basis_total: 99_000_000, e_max: 400_000_000, house_paid: 0, score_a: 0, score_b: 0,
-            opened_ts: 0, finalized_ts: 0, house_pnl: 0, void_reason: 0, _padding: [0; 63],
+            opened_ts: 0, finalized_ts: 0, house_pnl: 0, void_reason: 0, creator_fees_a: 0, creator_fees_b: 0, creators_credited: false, _padding: [0; 46],
         };
         assert_eq!(exposure(&m), 91_909_090);
         m.house_paid = 50_000_000;
         m.collateral_in = 0;
         // Haftung A = 190,9; Refund-Lücke = 99; plus schon gezahlt 50
         assert_eq!(exposure(&m), 240_909_090);
+    }
+
+    #[test]
+    fn fee_split_three_ways_creator_and_protocol_floor_rest_lp() {
+        // 1,2 tUSDC Gebühr: Creator 25 % = 300 000, Protokoll 16,67 % = 200 040 (floor), LPs Rest = 699 960
+        let mut c = cfg(1_667);
+        c.creator_fee_share_bps = 2_500;
+        let mut v = vault(1_000_000_000, 1_000_000_000);
+        let s = book_fee(&mut v, &c, 1_200_000).unwrap();
+        assert_eq!((s.creator, s.protocol, s.lp), (300_000, 200_040, 699_960));
+        assert_eq!(s.creator + s.protocol + s.lp, 1_200_000);
+        // ohne Creator-Anteil wie bisher
+        let s0 = book_fee(&mut v, &cfg(2_000), 1_000_000).unwrap();
+        assert_eq!((s0.creator, s0.protocol, s0.lp), (0, 200_000, 800_000));
     }
 }

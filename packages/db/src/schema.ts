@@ -1,6 +1,7 @@
 // Postgres-Schema (PLAN.md §8). Read-Model neben der Chain; die Engine schreibt Battles/Ticks/Märkte,
 // Trades schreibt, wer die Tx sendet (Web-Route, Keeper-Crank) aus den Programm-Events; Positionen kommen von der Chain. TikTok-IDs sind text, Zeitstempel Epoch-ms (bigint als number),
 // e6-Beträge bigint (mode 'bigint').
+import { sql } from 'drizzle-orm';
 import { bigint, index, integer, jsonb, pgTable, primaryKey, serial, text, doublePrecision } from 'drizzle-orm/pg-core';
 
 const ms = (name: string) => bigint(name, { mode: 'number' });
@@ -21,6 +22,20 @@ export const creators = pgTable('creators', {
   followers: integer('followers'),
   bio: text('bio'),
   profileSeenMs: ms('profile_seen_ms'),
+  // Creator-Beteiligung (PLAN §14): Besitzer nach der Bio-Verifikation; Kontostände kommen von der Chain
+  ownerPrivyUser: text('owner_privy_user'),
+  ownerWallet: text('owner_wallet'),
+  verifiedMs: ms('verified_ms'),
+});
+
+/** Laufender Verifikationsversuch je Nutzer (PLAN §14): Code in der Bio, 30 min gültig. */
+export const creatorClaims = pgTable('creator_claims', {
+  privyUser: text('privy_user').primaryKey(),
+  creatorUserId: text('creator_user_id').notNull(),
+  handle: text('handle').notNull(),
+  code: text('code').notNull(),
+  expiresMs: ms('expires_ms').notNull(),
+  attempts: integer('attempts').notNull().default(0),
 });
 
 export const battles = pgTable(
@@ -71,6 +86,9 @@ export const markets = pgTable('markets', {
   resolvedTx: text('resolved_tx'),
   openedMs: ms('opened_ms').notNull(),
   updatedMs: ms('updated_ms').notNull(),
+  /** credit_creators gelandet (PLAN §14); null = steht aus, 0 = vor dem Feature abgeschlossen (nichts zu tun) */
+  creatorsCreditedMs: ms('creators_credited_ms'),
+  creditAttempts: integer('credit_attempts').notNull().default(0),
 });
 
 export const trades = pgTable(
@@ -86,6 +104,8 @@ export const trades = pgTable(
     price: integer('price').notNull(), // bps
     tickId: ms('tick_id').notNull(),
     t: ms('t').notNull(),
+    /** Creator-Anteil der Gebühr (PLAN §14), 0 bei Claims */
+    creatorFee: e6('creator_fee').notNull().default(sql`0`),
   },
   // Portfolio und Verlauf lesen je Wallet zeitlich sortiert: (user, t) deckt beides in einem Index
   (t) => [index('trades_user_t_idx').on(t.user, t.t), index('trades_market_idx').on(t.market)],

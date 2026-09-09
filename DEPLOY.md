@@ -11,6 +11,14 @@
 > LpVault unverändert 225 B (Padding 40 → 32). Es gab vor dem Upgrade 0 Position-Accounts, daher keine Migration.
 > Upgrade 06.09.2026 (Sprung-Pause aus `post_tick` entfernt, nur die Uhr pausiert): Slot 494014351, 610 736 B, Deploy über
 > Key 4, kein Layout geändert.
+> Upgrade 08.09.2026 (Pull-Oracle, PLAN.md §13: `buy_with_tick`/`sell_with_tick` mit Ed25519-Prüfung, `SignedTick` 46 B):
+> Slot 495158628, 648 472 B. Vorher `extend` um 16 384 B (Data Length 636 152 → 652 536), sonst „account data too small“.
+> Kein Account-Layout geändert. Smoke und Session-Smoke danach OK (Trades mit signiertem Tick, Resolve, Claim-Crank).
+> Upgrade 09.09.2026 (Creator-Beteiligung, PLAN.md §14: `credit_creators`, `set_creator_owner`, `claim_creator`, `sweep_creator`,
+> Dreiteilung der Gebühr, `Creator`-Account 112 B, Felder aus dem Padding von Config und Market, `LEN` unverändert):
+> Slot 495809901, 805 320 B. Vorher `extend` um 163 840 B (652 536 → 816 376). Danach `scripts/update-config.ts`
+> (120/200/1667/2500) und Migration 0003 auf Neon. Smoke (inkl. credit → set_owner → claim) und Session-Smoke OK.
+> Nachtrag (Review): Slot 495824424, 805 440 B, `credit_creators` überspringt Seiten ohne Gebühren (keine Frist, kein Event).
 
 ## Programm & Authority
 
@@ -113,6 +121,16 @@ erneut ausführen (jeder Lauf macht Fortschritt). Verwaiste Buffer später mit
 solana program show GTaeCsKK4YUYvUngrBuDjReAPhe1Kp9hAS71iYH8v4CB --url "$RPC" | grep -E "Authority|Last Deployed|Data Length"
 ```
 `Last Deployed In Slot` muss neuer sein als in Schritt 0; Authority = Payer.
+
+### Gebührenparameter (Creator-Beteiligung, PLAN.md §14)
+
+```bash
+npx tsx scripts/update-config.ts --dry     # zeigt den Config-Account
+npx tsx scripts/update-config.ts           # 1,2 % Basis, 2 % Rampe, 25 % Creator, 16,67 % Treasury (Admin = Payer)
+```
+Direkt nach dem Programm-Upgrade ausführen, BEVOR Engine und Web mit dem neuen `CONFIG_PARAMS` deployen: Spiegel und
+Web-Quote rechnen mit diesen Werten, die Chain muss dieselben haben (sonst SharesBelowMinimum bei jedem Trade).
+Danach `npm run db:migrate` (Migration 0003: Besitzer-Spalten, `creator_claims`, `creators_credited_ms`, `trades.creator_fee`).
 
 ## Schritt 5 — Bootstrap (idempotent)
 

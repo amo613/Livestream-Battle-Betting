@@ -5,6 +5,7 @@ import { env } from "@cbm/domain/env";
 import { tauS } from "@cbm/domain/rules/market";
 import type { MarketService } from "../market/service.ts";
 import * as metrics from "../oracle/metrics.ts";
+import { oracleSample } from "../oracle/health.ts";
 import { scanState } from "../oracle/scanner.ts";
 import { emptyAlertState, evaluate, healthText, type AlertKey, type OpsSample } from "./alerts.ts";
 import { createTelegram } from "./telegram.ts";
@@ -20,7 +21,7 @@ export function startOps(service: MarketService, keeper: { stats(): string }): (
   let lastSample: OpsSample | null = null;
 
   const sample = (): OpsSample => {
-    const snap = metrics.snapshot() as { counters: Record<string, number>; endpoints: Record<string, { last5min: { count: number; errors: number }; lastError: string | null }> };
+    const snap = metrics.snapshot() as { counters: Record<string, number>; endpoints: Record<string, { last5min: { count: number; errors: number; p50: number | null; p95: number | null }; lastError: string | null; lastErrorAt: number | null }> };
     const feed = snap.endpoints.feed;
     return {
       t: Date.now(),
@@ -32,6 +33,7 @@ export function startOps(service: MarketService, keeper: { stats(): string }): (
       feedRequests5m: feed?.last5min.count ?? 0,
       feedErrors5m: feed?.last5min.errors ?? 0,
       feedLastError: feed?.lastError ?? null,
+      oracle: oracleSample(snap.endpoints),
     };
   };
 

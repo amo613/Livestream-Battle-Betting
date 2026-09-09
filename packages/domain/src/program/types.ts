@@ -545,6 +545,114 @@ export type Battle = {
       "args": []
     },
     {
+      "name": "claimCreator",
+      "docs": [
+        "Besitzer holt das Guthaben seines Creator-Kontos ab."
+      ],
+      "discriminator": [
+        231,
+        240,
+        197,
+        249,
+        244,
+        10,
+        21,
+        59
+      ],
+      "accounts": [
+        {
+          "name": "owner",
+          "signer": true
+        },
+        {
+          "name": "config",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "creator",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  114,
+                  101,
+                  97,
+                  116,
+                  111,
+                  114
+                ]
+              },
+              {
+                "kind": "arg",
+                "path": "tiktokUserId"
+              }
+            ]
+          }
+        },
+        {
+          "name": "creatorVault",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  114,
+                  101,
+                  97,
+                  116,
+                  111,
+                  114,
+                  95,
+                  118,
+                  97,
+                  117,
+                  108,
+                  116
+                ]
+              },
+              {
+                "kind": "arg",
+                "path": "tiktokUserId"
+              }
+            ]
+          }
+        },
+        {
+          "name": "ownerUsdc",
+          "writable": true
+        },
+        {
+          "name": "tokenProgram",
+          "address": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
+        }
+      ],
+      "args": [
+        {
+          "name": "tiktokUserId",
+          "type": "u64"
+        }
+      ]
+    },
+    {
       "name": "claimLpFees",
       "discriminator": [
         72,
@@ -711,6 +819,219 @@ export type Battle = {
           "type": "u64"
         }
       ]
+    },
+    {
+      "name": "creditCreators",
+      "docs": [
+        "Nach Resolve/Void: Creator-Anteile des Markts in die Creator-Konten überweisen (Keeper, idempotent)."
+      ],
+      "discriminator": [
+        242,
+        159,
+        46,
+        93,
+        204,
+        152,
+        159,
+        52
+      ],
+      "accounts": [
+        {
+          "name": "keeper",
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "config",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "lpVault",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  108,
+                  112,
+                  95,
+                  118,
+                  97,
+                  117,
+                  108,
+                  116
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "market",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  109,
+                  97,
+                  114,
+                  107,
+                  101,
+                  116
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "market.battleId",
+                "account": "market"
+              }
+            ]
+          }
+        },
+        {
+          "name": "usdcMint"
+        },
+        {
+          "name": "collateralVault",
+          "writable": true
+        },
+        {
+          "name": "creatorA",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  114,
+                  101,
+                  97,
+                  116,
+                  111,
+                  114
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "market.creatorA",
+                "account": "market"
+              }
+            ]
+          }
+        },
+        {
+          "name": "creatorAVault",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  114,
+                  101,
+                  97,
+                  116,
+                  111,
+                  114,
+                  95,
+                  118,
+                  97,
+                  117,
+                  108,
+                  116
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "market.creatorA",
+                "account": "market"
+              }
+            ]
+          }
+        },
+        {
+          "name": "creatorB",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  114,
+                  101,
+                  97,
+                  116,
+                  111,
+                  114
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "market.creatorB",
+                "account": "market"
+              }
+            ]
+          }
+        },
+        {
+          "name": "creatorBVault",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  114,
+                  101,
+                  97,
+                  116,
+                  111,
+                  114,
+                  95,
+                  118,
+                  97,
+                  117,
+                  108,
+                  116
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "market.creatorB",
+                "account": "market"
+              }
+            ]
+          }
+        },
+        {
+          "name": "tokenProgram",
+          "address": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
+        },
+        {
+          "name": "systemProgram",
+          "address": "11111111111111111111111111111111"
+        }
+      ],
+      "args": []
     },
     {
       "name": "depositLp",
@@ -1779,6 +2100,122 @@ export type Battle = {
       ]
     },
     {
+      "name": "setCreatorOwner",
+      "docs": [
+        "Nach der Bio-Verifikation: Besitzer-Wallet eines Creators setzen (Keeper; überschreiben nur Admin)."
+      ],
+      "discriminator": [
+        3,
+        210,
+        181,
+        77,
+        230,
+        29,
+        195,
+        16
+      ],
+      "accounts": [
+        {
+          "name": "authority",
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "config",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "usdcMint"
+        },
+        {
+          "name": "creator",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  114,
+                  101,
+                  97,
+                  116,
+                  111,
+                  114
+                ]
+              },
+              {
+                "kind": "arg",
+                "path": "tiktokUserId"
+              }
+            ]
+          }
+        },
+        {
+          "name": "creatorVault",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  114,
+                  101,
+                  97,
+                  116,
+                  111,
+                  114,
+                  95,
+                  118,
+                  97,
+                  117,
+                  108,
+                  116
+                ]
+              },
+              {
+                "kind": "arg",
+                "path": "tiktokUserId"
+              }
+            ]
+          }
+        },
+        {
+          "name": "tokenProgram",
+          "address": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
+        },
+        {
+          "name": "systemProgram",
+          "address": "11111111111111111111111111111111"
+        }
+      ],
+      "args": [
+        {
+          "name": "tiktokUserId",
+          "type": "u64"
+        },
+        {
+          "name": "owner",
+          "type": "pubkey"
+        }
+      ]
+    },
+    {
       "name": "setHalt",
       "discriminator": [
         212,
@@ -1842,6 +2279,114 @@ export type Battle = {
         {
           "name": "halted",
           "type": "bool"
+        }
+      ]
+    },
+    {
+      "name": "sweepCreator",
+      "docs": [
+        "Verfall: 180 Tage nach der letzten Gutschrift geht der Rest an die Treasury (Admin oder Keeper)."
+      ],
+      "discriminator": [
+        177,
+        2,
+        203,
+        115,
+        92,
+        52,
+        36,
+        132
+      ],
+      "accounts": [
+        {
+          "name": "authority",
+          "signer": true
+        },
+        {
+          "name": "config",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "creator",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  114,
+                  101,
+                  97,
+                  116,
+                  111,
+                  114
+                ]
+              },
+              {
+                "kind": "arg",
+                "path": "tiktokUserId"
+              }
+            ]
+          }
+        },
+        {
+          "name": "creatorVault",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  114,
+                  101,
+                  97,
+                  116,
+                  111,
+                  114,
+                  95,
+                  118,
+                  97,
+                  117,
+                  108,
+                  116
+                ]
+              },
+              {
+                "kind": "arg",
+                "path": "tiktokUserId"
+              }
+            ]
+          }
+        },
+        {
+          "name": "treasuryUsdc",
+          "writable": true
+        },
+        {
+          "name": "tokenProgram",
+          "address": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
+        }
+      ],
+      "args": [
+        {
+          "name": "tiktokUserId",
+          "type": "u64"
         }
       ]
     },
@@ -1924,6 +2469,12 @@ export type Battle = {
         },
         {
           "name": "protocolFeeShareBps",
+          "type": {
+            "option": "u16"
+          }
+        },
+        {
+          "name": "creatorFeeShareBps",
           "type": {
             "option": "u16"
           }
@@ -2162,6 +2713,19 @@ export type Battle = {
       ]
     },
     {
+      "name": "creator",
+      "discriminator": [
+        237,
+        37,
+        233,
+        153,
+        165,
+        132,
+        54,
+        103
+      ]
+    },
+    {
       "name": "lpPosition",
       "discriminator": [
         105,
@@ -2252,6 +2816,58 @@ export type Battle = {
         167,
         178,
         91
+      ]
+    },
+    {
+      "name": "creatorClaimed",
+      "discriminator": [
+        118,
+        206,
+        30,
+        219,
+        62,
+        164,
+        54,
+        200
+      ]
+    },
+    {
+      "name": "creatorCredited",
+      "discriminator": [
+        129,
+        152,
+        18,
+        182,
+        158,
+        17,
+        100,
+        33
+      ]
+    },
+    {
+      "name": "creatorOwnerSet",
+      "discriminator": [
+        69,
+        60,
+        183,
+        37,
+        201,
+        70,
+        204,
+        214
+      ]
+    },
+    {
+      "name": "creatorSwept",
+      "discriminator": [
+        162,
+        27,
+        81,
+        227,
+        167,
+        161,
+        248,
+        179
       ]
     },
     {
@@ -2540,6 +3156,21 @@ export type Battle = {
       "code": 6030,
       "name": "tickMarketMismatch",
       "msg": "Signed tick belongs to another market"
+    },
+    {
+      "code": 6031,
+      "name": "creatorNotVerified",
+      "msg": "Creator is not verified: no owner set"
+    },
+    {
+      "code": 6032,
+      "name": "creatorNotExpired",
+      "msg": "Creator balance has not expired yet"
+    },
+    {
+      "code": 6033,
+      "name": "creatorsAlreadyCredited",
+      "msg": "Creator shares of this market were already credited"
     }
   ],
   "types": [
@@ -2624,11 +3255,15 @@ export type Battle = {
             "type": "u8"
           },
           {
+            "name": "creatorFeeShareBps",
+            "type": "u16"
+          },
+          {
             "name": "padding",
             "type": {
               "array": [
                 "u8",
-                64
+                62
               ]
             }
           }
@@ -2647,6 +3282,152 @@ export type Battle = {
           {
             "name": "usdcMint",
             "type": "pubkey"
+          },
+          {
+            "name": "timestamp",
+            "type": "i64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "creator",
+      "docs": [
+        "PDA [b\"creator\", tiktok_user_id] — Gebührenbeteiligung eines Creators (PLAN §14). Adressiert über die TikTok-ID, damit",
+        "das Guthaben ohne Wallet ansammelt; `owner` setzt die Bio-Verifikation. Das USDC liegt im eigenen Token-Konto",
+        "[b\"creator_vault\", tiktok_user_id] mit dieser PDA als Authority."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "tiktokUserId",
+            "type": "u64"
+          },
+          {
+            "name": "owner",
+            "type": "pubkey"
+          },
+          {
+            "name": "accrued",
+            "type": "u64"
+          },
+          {
+            "name": "claimed",
+            "type": "u64"
+          },
+          {
+            "name": "swept",
+            "type": "u64"
+          },
+          {
+            "name": "lastAccrualTs",
+            "type": "i64"
+          },
+          {
+            "name": "bump",
+            "type": "u8"
+          },
+          {
+            "name": "vaultBump",
+            "type": "u8"
+          },
+          {
+            "name": "padding",
+            "type": {
+              "array": [
+                "u8",
+                30
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "creatorClaimed",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "creatorId",
+            "type": "u64"
+          },
+          {
+            "name": "owner",
+            "type": "pubkey"
+          },
+          {
+            "name": "amount",
+            "type": "u64"
+          },
+          {
+            "name": "timestamp",
+            "type": "i64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "creatorCredited",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "market",
+            "type": "pubkey"
+          },
+          {
+            "name": "creatorId",
+            "type": "u64"
+          },
+          {
+            "name": "side",
+            "type": "u8"
+          },
+          {
+            "name": "amount",
+            "type": "u64"
+          },
+          {
+            "name": "timestamp",
+            "type": "i64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "creatorOwnerSet",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "creatorId",
+            "type": "u64"
+          },
+          {
+            "name": "owner",
+            "type": "pubkey"
+          },
+          {
+            "name": "timestamp",
+            "type": "i64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "creatorSwept",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "creatorId",
+            "type": "u64"
+          },
+          {
+            "name": "amount",
+            "type": "u64"
           },
           {
             "name": "timestamp",
@@ -3044,11 +3825,23 @@ export type Battle = {
             "type": "u8"
           },
           {
+            "name": "creatorFeesA",
+            "type": "u64"
+          },
+          {
+            "name": "creatorFeesB",
+            "type": "u64"
+          },
+          {
+            "name": "creatorsCredited",
+            "type": "bool"
+          },
+          {
             "name": "padding",
             "type": {
               "array": [
                 "u8",
-                63
+                46
               ]
             }
           }
@@ -3493,6 +4286,13 @@ export type Battle = {
           {
             "name": "timestamp",
             "type": "i64"
+          },
+          {
+            "name": "creatorFee",
+            "docs": [
+              "Anteil der Gebühr für den Creator der gehandelten Seite (PLAN §14)"
+            ],
+            "type": "u64"
           }
         ]
       }

@@ -80,7 +80,14 @@ export function CreatorSearch() {
           {hits.map((c) => (
             <li key={c.userId}>
               <button type="button" className={styles.searchHit} onClick={() => go(c.displayId)}>
-                <span>@{c.displayId}</span>
+                <span>
+                  @{c.displayId}
+                  {c.verified && (
+                    <span className="accent" role="img" aria-label="verified">
+                      {' ✓'}
+                    </span>
+                  )}
+                </span>
                 <span className="meta">
                   {c.nickname} · Elo {c.rating}
                 </span>

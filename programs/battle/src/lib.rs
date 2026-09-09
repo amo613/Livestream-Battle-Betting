@@ -18,6 +18,10 @@ pub mod utils;
 pub use instructions::admin::init_config::*;
 pub use instructions::admin::init_lp_vault::*;
 pub use instructions::admin::update_config::*;
+pub use instructions::admin::set_creator_owner::*;
+pub use instructions::admin::sweep_creator::*;
+pub use instructions::keeper::credit_creators::*;
+pub use instructions::user::claim_creator::*;
 pub use instructions::keeper::open_market::*;
 pub use instructions::keeper::post_tick::*;
 pub use instructions::keeper::resolve::*;
@@ -57,8 +61,9 @@ pub mod battle {
         fee_ramp_bps: Option<u16>,
         e_max_bps: Option<u16>,
         protocol_fee_share_bps: Option<u16>,
+        creator_fee_share_bps: Option<u16>,
     ) -> Result<()> {
-        instructions::admin::update_config::handler(ctx, keeper_authority, treasury_usdc, paused, fee_base_bps, fee_ramp_bps, e_max_bps, protocol_fee_share_bps)
+        instructions::admin::update_config::handler(ctx, keeper_authority, treasury_usdc, paused, fee_base_bps, fee_ramp_bps, e_max_bps, protocol_fee_share_bps, creator_fee_share_bps)
     }
 
     // ---- LP --------------------------------------------------------------
@@ -111,6 +116,27 @@ pub mod battle {
 
     pub fn sell_with_tick(ctx: Context<SellWithTick>, side: u8, shares: u64, min_amount_out: u64, tick: SignedTick) -> Result<()> {
         instructions::user::sell_with_tick::handler(ctx, side, shares, min_amount_out, tick)
+    }
+
+    // ---- Creator-Beteiligung (PLAN §14) ------------------------------------
+    /// Nach Resolve/Void: Creator-Anteile des Markts in die Creator-Konten überweisen (Keeper, idempotent).
+    pub fn credit_creators(ctx: Context<CreditCreators>) -> Result<()> {
+        instructions::keeper::credit_creators::handler(ctx)
+    }
+
+    /// Nach der Bio-Verifikation: Besitzer-Wallet eines Creators setzen (Keeper; überschreiben nur Admin).
+    pub fn set_creator_owner(ctx: Context<SetCreatorOwner>, tiktok_user_id: u64, owner: Pubkey) -> Result<()> {
+        instructions::admin::set_creator_owner::handler(ctx, tiktok_user_id, owner)
+    }
+
+    /// Besitzer holt das Guthaben seines Creator-Kontos ab.
+    pub fn claim_creator(ctx: Context<ClaimCreator>, tiktok_user_id: u64) -> Result<()> {
+        instructions::user::claim_creator::handler(ctx, tiktok_user_id)
+    }
+
+    /// Verfall: 180 Tage nach der letzten Gutschrift geht der Rest an die Treasury (Admin oder Keeper).
+    pub fn sweep_creator(ctx: Context<SweepCreator>, tiktok_user_id: u64) -> Result<()> {
+        instructions::admin::sweep_creator::handler(ctx, tiktok_user_id)
     }
 
     pub fn claim(ctx: Context<Claim>) -> Result<()> {

@@ -105,7 +105,13 @@ pub(crate) fn execute(ctx: &mut Sell, side: u8, shares: u64, min_amount_out: u64
         lp_vault_bump: vault.bump,
         token_program: &token_program,
     };
-    pay_fee(&sinks, vault, config, fee)?;
+    let split = pay_fee(&sinks, vault, config, fee)?;
+    // Creator-Anteil der gehandelten Seite (PLAN §14): bleibt im collateral_vault, bis credit_creators ihn überweist
+    if side == SIDE_A {
+        market.creator_fees_a = add_u64(market.creator_fees_a, split.creator)?;
+    } else {
+        market.creator_fees_b = add_u64(market.creator_fees_b, split.creator)?;
+    }
 
     // Kostenbasis DIESER Seite anteilig abbauen (floor), Anteile reduzieren.
     if side == SIDE_A {
@@ -141,6 +147,7 @@ pub(crate) fn execute(ctx: &mut Sell, side: u8, shares: u64, min_amount_out: u64
         price_bps: ((gross as u128 * BPS) / shares as u128) as u16,
         tick_id,
         timestamp: now,
+        creator_fee: split.creator,
     });
     Ok(())
 }

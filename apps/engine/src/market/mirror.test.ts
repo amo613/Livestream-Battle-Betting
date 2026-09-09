@@ -84,7 +84,7 @@ describe("MarketMirror (Pull-Oracle, PLAN.md §13)", () => {
     const ref = applyTick(L0, 300, 361, BigInt(m.pModelBps), reservesFor(L0, 5000n));
     expect(m.reserves).toEqual(ref.reserves);
     expect(m.l).toBe(ref.l);
-    expect(m.feeBps).toBe(100 + Math.floor((300 * ((361 - 300) * (361 - 300))) / (361 * 361))); // 100 + 300·((T−τ)/T)²
+    expect(m.feeBps).toBe(120 + Math.floor((200 * ((361 - 300) * (361 - 300))) / (361 * 361))); // 120 + 200·((T−τ)/T)² = 125
   });
 
   it("Uhr: τ < 8 s pausiert, kein Tick wird signiert; Gebührenrampe folgt τ", () => {
@@ -95,7 +95,7 @@ describe("MarketMirror (Pull-Oracle, PLAN.md §13)", () => {
     expect(m.status).toBe("suspended");
     expect(m.signable(T0 + 4000)).toBeNull();
     m.tick(tick(3, 1000, 3000, 5));
-    expect(m.feeBps).toBeGreaterThan(380); // 100 + 300·((301−5)/301)²
+    expect(m.feeBps).toBeGreaterThan(300); // 120 + 200·((301−5)/301)² ≈ 313
   });
 
   it("resolve/void frieren den Zustand ein: spätere Ticks ändern nichts, nichts ist signierbar", () => {

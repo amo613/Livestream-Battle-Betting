@@ -9,6 +9,8 @@ pub const LP_POSITION_SEED: &[u8] = b"lp_position";
 pub const MARKET_SEED: &[u8] = b"market";
 pub const POSITION_SEED: &[u8] = b"position";
 pub const SESSION_SEED: &[u8] = b"session";
+pub const CREATOR_SEED: &[u8] = b"creator";
+pub const CREATOR_VAULT_SEED: &[u8] = b"creator_vault";
 
 pub const BPS: u128 = 10_000;
 /// Fee-Akkumulator je Anteil (wie Stock-Comparison E8).
@@ -35,6 +37,8 @@ pub const P_MAX_BPS: u128 = 9_900;
 pub const L_FLOOR_DIV: u128 = 10;
 pub const MAX_DURATION_S: u32 = 3_600;
 pub const MAX_SESSION_SECONDS: i64 = 7 * 24 * 3_600;
+/// Creator-Guthaben verfällt 180 Tage nach der letzten Gutschrift an die Treasury (PLAN §14, für alle Creator).
+pub const CREATOR_EXPIRY_S: i64 = 180 * 86_400;
 
 pub const CURVE_CPMM: u8 = 0;
 

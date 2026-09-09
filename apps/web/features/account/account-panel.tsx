@@ -9,6 +9,7 @@ import { useExportWallet, useSignTransaction, useWallets } from '@privy-io/react
 import type { FaucetResponse } from '../../lib/api-types.ts';
 import { solscanAccount } from '../../lib/cluster.ts';
 import { clearSessionKey, createSessionKey, loadSessionKey, SESSION_TTL_S } from '../../lib/session-key.ts';
+import { CreatorClaim } from './creator-claim.tsx';
 import { runTx, type ExecuteStep, type OwnerSigner } from '../trade/execute.ts';
 import { useEnsureSolanaWallet } from './ensure-solana-wallet.ts';
 import { embeddedSolanaWallet, loginIdentity, shortAddress, solanaWallets, walletClientLabel } from './wallets.ts';
@@ -132,6 +133,7 @@ export function AccountPanel({ session, autoLogin, next }: { session: boolean; a
         <Faucet identityToken={identityToken} />
       </Row>
       <Row label="Trading session">{primary ? <SessionPanel address={primary.address} signer={signer()} /> : <span className="muted">Link a wallet first.</span>}</Row>
+      <Row label="Creator profile">{primary ? <CreatorClaim headers={signer().headers} /> : <span className="muted">Link a wallet first.</span>}</Row>
       <div className={styles.signOut}>
         <button type="button" className={`btn btn-ghost btn-danger ${styles.signOutBtn}`} onClick={() => logout().then(() => window.location.assign('/'))}>
           Sign out

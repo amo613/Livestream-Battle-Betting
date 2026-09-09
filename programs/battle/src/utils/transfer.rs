@@ -2,7 +2,7 @@
 use anchor_lang::prelude::*;
 use anchor_spl::token::{self, Transfer};
 
-use crate::constants::{LP_VAULT_SEED, SESSION_SEED};
+use crate::constants::{CREATOR_SEED, LP_VAULT_SEED, SESSION_SEED};
 
 pub fn usdc_from_user<'info>(
     from: &AccountInfo<'info>,
@@ -61,6 +61,31 @@ pub fn usdc_from_vault<'info>(
         CpiContext::new_with_signer(
             *token_program.key,
             Transfer { from: from.clone(), to: to.clone(), authority: lp_vault.clone() },
+            seeds,
+        ),
+        amount,
+    )
+}
+
+/// Transfer aus dem Token-Konto eines Creators; die Creator-PDA [b"creator", tiktok_user_id] signiert (PLAN §14).
+pub fn usdc_from_creator_vault<'info>(
+    from: &AccountInfo<'info>,
+    to: &AccountInfo<'info>,
+    creator: &AccountInfo<'info>,
+    tiktok_user_id: u64,
+    bump: u8,
+    token_program: &AccountInfo<'info>,
+    amount: u64,
+) -> Result<()> {
+    if amount == 0 {
+        return Ok(());
+    }
+    let id = tiktok_user_id.to_le_bytes();
+    let seeds: &[&[&[u8]]] = &[&[CREATOR_SEED, &id, &[bump]]];
+    token::transfer(
+        CpiContext::new_with_signer(
+            *token_program.key,
+            Transfer { from: from.clone(), to: to.clone(), authority: creator.clone() },
             seeds,
         ),
         amount,

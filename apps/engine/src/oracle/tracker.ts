@@ -1,22 +1,24 @@
 // Tracker: pollt pro Room alle 2 s room/info + battle/info, führt den Battle-Zustand, schreibt
 // JSONL-Snapshots und gibt typisierte Records (BattleTick, Lebenszyklus-Events) über `trackerEvents` aus.
 import { EventEmitter } from "node:events";
-import { env } from "@cbm/domain/env";
 import type { BattleTick } from "@cbm/domain/types";
 import { CLOCK_GRACE_MS, DATA_GAP_MS, RESULT_TIMEOUT_MS, isBattleOver } from "@cbm/domain/rules/market";
 import { battleInfo, flvUrl, roomInfo, userRoom } from "../adapters/tiktok.ts";
 import { logEvent } from "./log.ts";
 import * as metrics from "./metrics.ts";
-import { tickOf } from "./resolver.ts";
+import { tauOfState, tickOf } from "./resolver.ts";
+import { pollIntervalMs, pollTier } from "./poll-rate.ts";
 import type { BattleState, HostInfo, ResultEntry } from "./types.ts";
 
-export const POLL_MS = env.POLL_MS;
+export { POLL_MS } from "./poll-rate.ts";
 /** Nach dem Ende so lange pollen, wie die Domain auf das Ergebnis wartet (vorher 45 s gegen 60 s: Ergebnisse nach 45 s gingen als Void durch). */
 const AFTER_END_MS = RESULT_TIMEOUT_MS;
 /** Room ohne Battle: Tracker freigeben. 45 s statt 90, damit Plätze schneller an Rooms mit laufendem Battle gehen. */
 const IDLE_MS = 45_000;
 /** TikTok meldet das gehaltene Battle nicht mehr (kein battle_id in beiden Antworten): nach DATA_GAP_MS ist es „gone“. */
 const GONE_MS = DATA_GAP_MS;
+/** Beide TikTok-Endpunkte so lange am Stück ohne Antwort ⇒ Room unerreichbar (vorher 6 Polls = 12 s bei 2 s Takt). */
+const UNREACHABLE_MS = 12_000;
 const MAX_HISTORY = 400;
 
 export type TrackerVoid = "room_offline" | "unreachable" | "non_1v1";
@@ -39,6 +41,8 @@ export interface RoomTrack {
   finished: BattleState[];
   idleSince: number | null;
   consecutiveErrors: number;
+  /** Beginn der aktuellen Fehlerserie (beide Endpunkte); Unerreichbarkeit ist eine Zeitspanne, kein Zähler (Poll-Stufen) */
+  errorsSince: number | null;
   stopped: boolean;
   stopReason: string | null;
   viewers: number;
@@ -139,13 +143,17 @@ function finalize(track: RoomTrack, b: BattleState, reason: string) {
 
 async function poll(track: RoomTrack) {
   const t = Date.now();
-  const [ri, bi] = await Promise.all([roomInfo(track.roomId), battleInfo(track.roomId)]);
+  const tier = pollTier(pollIntervalMs(track.current ? tauOfState(track.current, t) : null));
+  const [ri, bi] = await Promise.all([roomInfo(track.roomId, tier), battleInfo(track.roomId, tier)]);
   const b = track.current;
 
   if (!ri.ok && !bi.ok) {
     track.consecutiveErrors++;
+    track.errorsSince ??= t;
     if (b) b.pollErrors++;
-    if (track.consecutiveErrors >= 6) {
+    // Unerreichbar = UNREACHABLE_MS am Stück ohne Antwort. Früher 6 Polls: bei 250 ms in der Schlussphase wären das
+    // 1,5 s, ein kurzer TikTok-Schluckauf hätte den Markt gevoidet.
+    if (t - track.errorsSince >= UNREACHABLE_MS && track.consecutiveErrors >= 2) {
       if (b) {
         ev(b, "room_unreachable", { errors: track.consecutiveErrors, lastError: ri.error });
         trackerEvents.emit("void", b, "unreachable");
@@ -157,6 +165,7 @@ async function poll(track: RoomTrack) {
     return;
   }
   track.consecutiveErrors = 0;
+  track.errorsSince = null;
 
   const room = ri.ok ? ri.data : null;
   // Offline: Status 4, oder Fehlercode 4003110 (Room beendet) während battle/info auch kein Battle mehr kennt.
@@ -341,7 +350,9 @@ async function loop(track: RoomTrack) {
       console.error("tracker error", track.hostDisplayId, e?.message || e);
       metrics.inc("tracker_exceptions");
     }
-    const wait = Math.max(200, POLL_MS - (Date.now() - t0));
+    // Schlussphase schneller (PLAN.md §2 Schritt 3): das Intervall folgt der Restzeit des laufenden Battles
+    const interval = pollIntervalMs(track.current ? tauOfState(track.current, Date.now()) : null);
+    const wait = Math.max(100, interval - (Date.now() - t0));
     await new Promise((r) => setTimeout(r, wait));
   }
   if (track.current) finalize(track, track.current, track.stopReason || "stopped");
@@ -360,6 +371,7 @@ export function createTrack(roomId: string, hostDisplayId: string, hostUserId: s
     finished: [],
     idleSince: null,
     consecutiveErrors: 0,
+    errorsSince: null,
     stopped: false,
     stopReason: null,
     viewers,

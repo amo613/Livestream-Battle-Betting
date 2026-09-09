@@ -49,6 +49,9 @@ export const lpPositionPda = (owner: PublicKey) => pda([seed('lp_position'), own
 export const marketPda = (battleId: bigint) => pda([seed('market'), u64le(battleId)]);
 export const positionPda = (market: PublicKey, owner: PublicKey) => pda([seed('position'), market.toBuffer(), owner.toBuffer()]);
 export const sessionPda = (owner: PublicKey, sessionKey: PublicKey) => pda([seed('session'), owner.toBuffer(), sessionKey.toBuffer()]);
+/** Creator-Beteiligung (PLAN §14): Konto und Token-Konto je TikTok-User-ID. */
+export const creatorPda = (tiktokUserId: bigint) => pda([seed('creator'), u64le(tiktokUserId)]);
+export const creatorVaultPda = (tiktokUserId: bigint) => pda([seed('creator_vault'), u64le(tiktokUserId)]);
 
 /** bigint/number → Anchor-BN (u64/i64/u128). */
 export const bn = (v: bigint | number) => new BN(v.toString());
@@ -306,4 +309,62 @@ export const voidMarketIx = (program: BattleProgram, keeper: PublicKey, battleId
       collateralVault: collateralVaultPda(),
       tokenProgram: TOKEN_PROGRAM_ID,
     })
+    .instruction();
+
+// ---- Creator-Beteiligung (PLAN §14) ---------------------------------------------------------
+
+/** Keeper: Creator-Anteile eines abgeschlossenen Markts in die beiden Creator-Konten überweisen (idempotent). */
+export const creditCreatorsIx = (program: BattleProgram, keeper: PublicKey, battleId: bigint, creatorA: bigint, creatorB: bigint, usdcMint: PublicKey) =>
+  program.methods
+    .creditCreators()
+    .accountsStrict({
+      keeper,
+      config: configPda(),
+      lpVault: lpVaultPda(),
+      market: marketPda(battleId),
+      usdcMint,
+      collateralVault: collateralVaultPda(),
+      creatorA: creatorPda(creatorA),
+      creatorAVault: creatorVaultPda(creatorA),
+      creatorB: creatorPda(creatorB),
+      creatorBVault: creatorVaultPda(creatorB),
+      tokenProgram: TOKEN_PROGRAM_ID,
+      systemProgram: SystemProgram.programId,
+    })
+    .instruction();
+
+/** Keeper oder Admin: Besitzer-Wallet nach der Bio-Verifikation eintragen. */
+export const setCreatorOwnerIx = (program: BattleProgram, authority: PublicKey, tiktokUserId: bigint, owner: PublicKey, usdcMint: PublicKey) =>
+  program.methods
+    .setCreatorOwner(bn(tiktokUserId), owner)
+    .accountsStrict({ authority, config: configPda(), usdcMint, creator: creatorPda(tiktokUserId), creatorVault: creatorVaultPda(tiktokUserId), tokenProgram: TOKEN_PROGRAM_ID, systemProgram: SystemProgram.programId })
+    .instruction();
+
+/** Besitzer holt das Guthaben seines Creator-Kontos ab. */
+export const claimCreatorIx = (program: BattleProgram, owner: PublicKey, tiktokUserId: bigint, ownerUsdc: PublicKey) =>
+  program.methods
+    .claimCreator(bn(tiktokUserId))
+    .accountsStrict({ owner, config: configPda(), creator: creatorPda(tiktokUserId), creatorVault: creatorVaultPda(tiktokUserId), ownerUsdc, tokenProgram: TOKEN_PROGRAM_ID })
+    .instruction();
+
+/** Admin oder Keeper: verfallenes Guthaben (180 Tage ohne Gutschrift) an die Treasury. */
+export const sweepCreatorIx = (program: BattleProgram, authority: PublicKey, tiktokUserId: bigint, treasuryUsdc: PublicKey) =>
+  program.methods
+    .sweepCreator(bn(tiktokUserId))
+    .accountsStrict({ authority, config: configPda(), creator: creatorPda(tiktokUserId), creatorVault: creatorVaultPda(tiktokUserId), treasuryUsdc, tokenProgram: TOKEN_PROGRAM_ID })
+    .instruction();
+
+export interface ConfigUpdate {
+  feeBaseBps?: number;
+  feeRampBps?: number;
+  protocolFeeShareBps?: number;
+  creatorFeeShareBps?: number;
+  paused?: boolean;
+}
+
+/** Admin: Gebührenparameter ändern (nur die angegebenen Felder). */
+export const updateConfigIx = (program: BattleProgram, admin: PublicKey, u: ConfigUpdate) =>
+  program.methods
+    .updateConfig(null, null, u.paused ?? null, u.feeBaseBps ?? null, u.feeRampBps ?? null, null, u.protocolFeeShareBps ?? null, u.creatorFeeShareBps ?? null)
+    .accountsStrict({ admin, config: configPda() })
     .instruction();

@@ -19,11 +19,15 @@ import {
   WINNER,
   buyIx,
   buyWithTickIx,
+  claimCreatorIx,
   claimIx,
   claimLpFeesIx,
   collateralVaultPda,
   configPda,
   createSessionIx,
+  creatorPda,
+  creatorVaultPda,
+  creditCreatorsIx,
   depositLpIx,
   feeVaultPda,
   liquidityVaultPda,
@@ -37,7 +41,10 @@ import {
   sellIx,
   sellWithTickIx,
   sessionPda,
+  setCreatorOwnerIx,
   setHaltIx,
+  sweepCreatorIx,
+  updateConfigIx,
   voidMarketIx,
   withdrawLpIx,
 } from '../../packages/domain/src/program/client.ts';
@@ -53,7 +60,18 @@ interface VaultAcc {
   accFeePerShare: N;
   cumHousePnl: N;
 }
+interface CreatorAcc {
+  tiktokUserId: N;
+  owner: PublicKey;
+  accrued: N;
+  claimed: N;
+  swept: N;
+  lastAccrualTs: N;
+}
 interface MarketAcc {
+  creatorFeesA: N;
+  creatorFeesB: N;
+  creatorsCredited: boolean;
   status: number;
   winner: number;
   halted: boolean;
@@ -98,6 +116,11 @@ const BATTLE_BOTH = 44n;
 const BATTLE_EXPO = 45n;
 const BATTLE_CLOCK = 46n;
 const BATTLE_TICK = 47n;
+const BATTLE_CREATOR = 48n;
+const BATTLE_CREATOR_VOID = 49n;
+const BATTLE_CREATOR_EMPTY = 50n;
+/** Bootstrap mit den Parametern vor dem Creator-Split (Handrechnungen der älteren Blöcke); der Creator-Block schaltet per update_config um. */
+const LEGACY_CONFIG = { protocolFeeShareBps: 2_000, feeBaseBps: 100, feeRampBps: 300, eMaxBps: 4_000 };
 const L0 = 1_000n * USD;
 const DURATION = 301;
 const FEE_BASE = 100n;
@@ -168,9 +191,13 @@ const openMarket = async (battleId: bigint, l0 = L0, tauS = 301, keeper = h.paye
 const checkInvariants = (label: string) => {
   const v = vaultAcc();
   const markets = h.accountsOf<MarketAcc>('market');
-  const collateralSum = markets.reduce((s, m) => s + big(m.collateralIn), 0n);
-  // I1: physisches Collateral == Σ collateral_in aller Märkte
+  // I1: physisches Collateral == Σ collateral_in + noch nicht gutgeschriebene Creator-Anteile (PLAN §14)
+  const collateralSum = markets.reduce((s, m) => s + big(m.collateralIn) + (m.creatorsCredited ? 0n : big(m.creatorFeesA) + big(m.creatorFeesB)), 0n);
   expect(h.tokenBalance(collateralVaultPda()), `${label}: collateral_vault`).toBe(collateralSum);
+  // I9: Σ Creator-Konten == Σ (accrued − claimed − swept)
+  const creators = h.accountsOf<CreatorAcc>('creator');
+  const creatorBalances = creators.reduce((s, c) => s + h.tokenBalance(creatorVaultPda(big(c.tiktokUserId))), 0n);
+  expect(creatorBalances, `${label}: creator vaults`).toBe(creators.reduce((s, c) => s + big(c.accrued) - big(c.claimed) - big(c.swept), 0n));
   // I2: LP-Kapital physisch == Buchwert owned
   expect(h.tokenBalance(liquidityVaultPda()), `${label}: liquidity_vault`).toBe(big(v.ownedLiquidityUsd));
   // I3: Fee-Topf physisch == fee_pool
@@ -226,7 +253,7 @@ beforeAll(async () => {
   h.send(
     [
       await h.program.methods
-        .initConfig(CONFIG_PARAMS.protocolFeeShareBps, CONFIG_PARAMS.feeBaseBps, CONFIG_PARAMS.feeRampBps, CONFIG_PARAMS.eMaxBps)
+        .initConfig(LEGACY_CONFIG.protocolFeeShareBps, LEGACY_CONFIG.feeBaseBps, LEGACY_CONFIG.feeRampBps, LEGACY_CONFIG.eMaxBps)
         .accountsStrict({ admin: h.payer.publicKey, config: configPda(), usdcMint: h.usdcMint.publicKey, treasuryUsdc: treasury, systemProgram: SystemProgram.programId })
         .instruction(),
     ],
@@ -826,6 +853,8 @@ describe('Handel mit signiertem Tick (PLAN.md §13)', () => {
   });
 
   it('Kreuzprobe: der Engine-Spiegel zeigt exakt den Preis, den der Trade auf der Chain bekommt', async () => {
+    // Der Spiegel rechnet mit CONFIG_PARAMS (Produktion): ab hier läuft die Chain mit denselben Gebühren (update_config, PLAN §14)
+    h.send([await updateConfigIx(h.program, h.payer.publicKey, { feeBaseBps: CONFIG_PARAMS.feeBaseBps, feeRampBps: CONFIG_PARAMS.feeRampBps, protocolFeeShareBps: CONFIG_PARAMS.protocolFeeShareBps, creatorFeeShareBps: CONFIG_PARAMS.creatorFeeShareBps })], [h.payer]);
     const m = marketAcc(BATTLE_TICK);
     const mirror = new MarketMirror(BATTLE_TICK.toString(), marketPda(BATTLE_TICK).toBase58(), L0, 0.5, DURATION, m.tauS, h.now() * 1000);
     mirror.syncFromChain({ rA: big(m.rA), rB: big(m.rB), l: big(m.l), tickId: big(m.tickId), ...bookOf(m), halted: m.halted });
@@ -863,5 +892,183 @@ describe('Handel mit signiertem Tick (PLAN.md §13)', () => {
     h.expectError('MarketFinalized', await buyWithTick(t2, SIDE.A, 10n * USD, signed(BATTLE_TICK, { tickId: 7n, tauS: 100, scoreA: 2_400n, scoreB: 900n, pModelBps: 8_000 })));
     void m;
     checkInvariants('nach Auflösung des Tick-Markts');
+  });
+});
+
+describe('Creator-Beteiligung (PLAN.md §14)', () => {
+  const CREATOR_A = BATTLE_CREATOR * 10n + 1n; // 481
+  const CREATOR_B = BATTLE_CREATOR * 10n + 2n; // 482
+  const creatorOf = (id: bigint) => h.account<CreatorAcc>('creator', creatorPda(id));
+  const vaultOf = (id: bigint) => h.tokenBalance(creatorVaultPda(id));
+  const credit = async (battleId: bigint, keeper = h.payer) => {
+    const ix = await creditCreatorsIx(h.program, keeper.publicKey, battleId, battleId * 10n + 1n, battleId * 10n + 2n, h.usdcMint.publicKey);
+    return () => h.send([ix], [keeper]);
+  };
+  const setOwner = async (id: bigint, owner: PublicKey, authority = h.payer) => {
+    const ix = await setCreatorOwnerIx(h.program, authority.publicKey, id, owner, h.usdcMint.publicKey);
+    return () => h.send([ix], [authority]);
+  };
+  const claimCreator = async (u: User, id: bigint) => {
+    const ix = await claimCreatorIx(h.program, u.keypair.publicKey, id, u.usdc);
+    return () => h.send([ix], [u.keypair]);
+  };
+  const sweep = async (id: bigint, authority = h.payer) => {
+    const ix = await sweepCreatorIx(h.program, authority.publicKey, id, treasury);
+    return () => h.send([ix], [authority]);
+  };
+  const feeAt = (tauS: number) => feeBps(tauS, DURATION, BigInt(CONFIG_PARAMS.feeBaseBps), BigInt(CONFIG_PARAMS.feeRampBps));
+  const creatorShare = (fee: bigint) => (fee * BigInt(CONFIG_PARAMS.creatorFeeShareBps)) / 10_000n;
+
+  it('update_config: 1,2 % Basis, 2 % Rampe, 25 % Creator, 16,67 % Treasury (seit der Kreuzprobe aktiv); Anteile zusammen höchstens 100 %', async () => {
+    const c = h.account<{ feeBaseBps: number; feeRampBps: number; protocolFeeShareBps: number; creatorFeeShareBps: number }>('config', configPda());
+    expect([c.feeBaseBps, c.feeRampBps, c.protocolFeeShareBps, c.creatorFeeShareBps]).toEqual([120, 200, 1_667, 2_500]);
+    const tooMuch = await updateConfigIx(h.program, h.payer.publicKey, { protocolFeeShareBps: 8_000 }); // 8 000 + 2 500 > 10 000
+    h.expectError('InvalidParam', () => h.send([tooMuch], [h.payer]));
+    const foreign = await updateConfigIx(h.program, t1.keypair.publicKey, { creatorFeeShareBps: 0 });
+    h.expectError('NotAuthorized', () => h.send([foreign], [t1.keypair]));
+  });
+
+  it('Dreiteilung je Trade, zugerechnet nach Seite: Kauf A 80, Kauf B 40, Verkauf A; Handrechnung', async () => {
+    (await openMarket(BATTLE_CREATOR))();
+    const treasuryBefore = h.tokenBalance(treasury);
+    const feeBefore = big(vaultAcc().feePoolUsd);
+    // Kauf A 80 tUSDC bei τ 290: fee_bps = 120 + ⌊200·(11/301)²⌋ = 120 ⇒ Gebühr ⌈80e6·120/10000⌉ = 960 000
+    // Creator ⌊960 000·0,25⌋ = 240 000 · Protokoll ⌊960 000·0,1667⌋ = 160 032 · LPs Rest 559 968
+    const st1 = signed(BATTLE_CREATOR, { tickId: 1n, tauS: 290, scoreA: 100n, scoreB: 100n, pModelBps: 5_000 });
+    expect(feeAt(290)).toBe(120n);
+    (await buyWithTick(t1, SIDE.A, 80n * USD, st1, 0n, BATTLE_CREATOR))();
+    let m = marketAcc(BATTLE_CREATOR);
+    expect(big(m.creatorFeesA)).toBe(240_000n);
+    expect(big(m.creatorFeesB)).toBe(0n);
+    expect(h.tokenBalance(treasury) - treasuryBefore).toBe(160_032n);
+    expect(big(vaultAcc().feePoolUsd) - feeBefore).toBe(559_968n);
+    // Kauf B 40 tUSDC mit demselben Tick: Gebühr 480 000 ⇒ Creator B 120 000
+    (await buyWithTick(t2, SIDE.B, 40n * USD, st1, 0n, BATTLE_CREATOR))();
+    m = marketAcc(BATTLE_CREATOR);
+    expect(big(m.creatorFeesB)).toBe(120_000n);
+    // Verkauf der Hälfte von A: Gebühr auf den Brutto-Erlös, Creator A bekommt ein Viertel davon
+    const held = big(posOf(t1, BATTLE_CREATOR).sharesA);
+    const q = quoteSell(reservesOf(m), bookOf(m), 'A', held / 2n, feeAt(m.tauS), big(m.eMax));
+    (await sellWithTick(t1, SIDE.A, held / 2n, st1, 0n, BATTLE_CREATOR))();
+    m = marketAcc(BATTLE_CREATOR);
+    expect(big(m.creatorFeesA)).toBe(240_000n + creatorShare(q.fee));
+    expect(m.creatorsCredited).toBe(false);
+    checkInvariants('nach Trades mit Creator-Anteil');
+  });
+
+  it('credit_creators nach Resolve: zwei Transfers aus dem Collateral-Vault in die Creator-Konten, danach idempotent', async () => {
+    const m0 = marketAcc(BATTLE_CREATOR);
+    h.expectError('MarketNotFinalized', await credit(BATTLE_CREATOR)); // offener Markt
+    h.send([await resolveIx(h.program, h.payer.publicKey, BATTLE_CREATOR, WINNER.A, 900n, 100n, h.now() * 1000)], [h.payer]);
+    h.expectError('NotAuthorized', await credit(BATTLE_CREATOR, t3.keypair)); // nur der Keeper
+    const collateralBefore = h.tokenBalance(collateralVaultPda());
+    const logs = (await credit(BATTLE_CREATOR))();
+    console.log(`credit_creators CU: ${Harness.cuFromLogs(logs)}`);
+    expect(collateralBefore - h.tokenBalance(collateralVaultPda())).toBe(big(m0.creatorFeesA) + big(m0.creatorFeesB));
+    expect(vaultOf(CREATOR_A)).toBe(big(m0.creatorFeesA));
+    expect(vaultOf(CREATOR_B)).toBe(big(m0.creatorFeesB));
+    const a = creatorOf(CREATOR_A);
+    expect(big(a.tiktokUserId)).toBe(CREATOR_A);
+    expect(big(a.accrued)).toBe(big(m0.creatorFeesA));
+    expect(a.owner.equals(PublicKey.default)).toBe(true); // unverifiziert
+    expect(Number(a.lastAccrualTs)).toBe(h.now());
+    expect(marketAcc(BATTLE_CREATOR).creatorsCredited).toBe(true);
+    h.expectError('CreatorsAlreadyCredited', await credit(BATTLE_CREATOR));
+    checkInvariants('nach credit_creators');
+    // Claims der Nutzer laufen wie gehabt, Creator-Konten unberührt
+    (await claim(t1, BATTLE_CREATOR))();
+    expect(vaultOf(CREATOR_A)).toBe(big(m0.creatorFeesA));
+    checkInvariants('nach Claim im Creator-Markt');
+  });
+
+  it('Void: Creator-Anteile werden genauso gutgeschrieben, die Nutzer bekommen exakt ihre Kostenbasis zurück', async () => {
+    (await openMarket(BATTLE_CREATOR_VOID))();
+    const st = signed(BATTLE_CREATOR_VOID, { tickId: 1n, tauS: 280, scoreA: 300n, scoreB: 100n, pModelBps: 6_000 });
+    (await buyWithTick(t3, SIDE.A, 60n * USD, st, 0n, BATTLE_CREATOR_VOID))();
+    (await buyWithTick(t4, SIDE.B, 30n * USD, st, 0n, BATTLE_CREATOR_VOID))();
+    const m = marketAcc(BATTLE_CREATOR_VOID);
+    // Gebühr 60e6·120/10000 = 720 000 ⇒ Creator 180 000; 30e6 ⇒ 360 000 ⇒ 90 000
+    expect([big(m.creatorFeesA), big(m.creatorFeesB)]).toEqual([180_000n, 90_000n]);
+    h.send([await voidMarketIx(h.program, h.payer.publicKey, BATTLE_CREATOR_VOID, 5)], [h.payer]);
+    (await credit(BATTLE_CREATOR_VOID))();
+    const idA = BATTLE_CREATOR_VOID * 10n + 1n;
+    const idB = BATTLE_CREATOR_VOID * 10n + 2n;
+    expect([vaultOf(idA), vaultOf(idB)]).toEqual([180_000n, 90_000n]);
+    // Refund = Kostenbasis (netto nach Gebühr): 60 − 0,72 und 30 − 0,36
+    const before3 = h.tokenBalance(t3.usdc);
+    (await claim(t3, BATTLE_CREATOR_VOID))();
+    expect(h.tokenBalance(t3.usdc) - before3).toBe(59_280_000n);
+    const before4 = h.tokenBalance(t4.usdc);
+    (await claim(t4, BATTLE_CREATOR_VOID))();
+    expect(h.tokenBalance(t4.usdc) - before4).toBe(29_640_000n);
+    checkInvariants('nach Void mit Creator-Gutschrift');
+  });
+
+  it('Markt ohne Trades: Gutschrift 0 setzt nur das Flag', async () => {
+    (await openMarket(BATTLE_CREATOR_EMPTY))();
+    h.send([await resolveIx(h.program, h.payer.publicKey, BATTLE_CREATOR_EMPTY, WINNER.B, 10n, 20n, h.now() * 1000)], [h.payer]);
+    (await credit(BATTLE_CREATOR_EMPTY))();
+    expect(marketAcc(BATTLE_CREATOR_EMPTY).creatorsCredited).toBe(true);
+    expect(vaultOf(BATTLE_CREATOR_EMPTY * 10n + 1n)).toBe(0n);
+    // 0 ist keine Gutschrift: die Verfall-Frist startet nicht (last_accrual_ts bleibt 0)
+    expect(Number(creatorOf(BATTLE_CREATOR_EMPTY * 10n + 1n).lastAccrualTs)).toBe(0);
+    checkInvariants('nach leerem Markt');
+  });
+
+  it('set_creator_owner: Keeper setzt den ersten Besitzer, überschreiben darf nur der Admin, Fremde nie', async () => {
+    const keeper2 = Keypair.generate();
+    h.airdrop(keeper2.publicKey, 1);
+    h.send([await h.program.methods.updateConfig(keeper2.publicKey, null, null, null, null, null, null, null).accountsStrict({ admin: h.payer.publicKey, config: configPda() }).instruction()], [h.payer]);
+    h.expectError('NotAuthorized', await setOwner(CREATOR_A, t1.keypair.publicKey, t2.keypair)); // Fremder
+    (await setOwner(CREATOR_A, t1.keypair.publicKey, keeper2))();
+    expect(creatorOf(CREATOR_A).owner.equals(t1.keypair.publicKey)).toBe(true);
+    h.expectError('NotAuthorized', await setOwner(CREATOR_A, t2.keypair.publicKey, keeper2)); // Keeper darf nicht überschreiben
+    (await setOwner(CREATOR_A, t1.keypair.publicKey, keeper2))(); // derselbe Besitzer nochmal ist erlaubt
+    (await setOwner(CREATOR_A, t2.keypair.publicKey))(); // Admin (payer) darf
+    (await setOwner(CREATOR_A, t1.keypair.publicKey))(); // zurück
+    // Verifikation vor dem ersten Markt legt Konto und Token-Konto an
+    const fresh = 777n;
+    (await setOwner(fresh, t4.keypair.publicKey, keeper2))();
+    expect(big(creatorOf(fresh).tiktokUserId)).toBe(fresh);
+    expect(vaultOf(fresh)).toBe(0n);
+    h.send([await h.program.methods.updateConfig(h.payer.publicKey, null, null, null, null, null, null, null).accountsStrict({ admin: h.payer.publicKey, config: configPda() }).instruction()], [h.payer]);
+    checkInvariants('nach set_creator_owner');
+  });
+
+  it('claim_creator: nur der Besitzer, unverifiziert geht nicht, zweiter Claim hat nichts', async () => {
+    const amount = vaultOf(CREATOR_A);
+    expect(amount).toBeGreaterThan(0n);
+    h.expectError('NotAuthorized', await claimCreator(t2, CREATOR_A)); // falscher Besitzer
+    h.expectError('CreatorNotVerified', await claimCreator(t2, CREATOR_B)); // kein Besitzer gesetzt
+    const before = h.tokenBalance(t1.usdc);
+    const logs = (await claimCreator(t1, CREATOR_A))();
+    console.log(`claim_creator CU: ${Harness.cuFromLogs(logs)}`);
+    expect(h.tokenBalance(t1.usdc) - before).toBe(amount);
+    expect(vaultOf(CREATOR_A)).toBe(0n);
+    expect(big(creatorOf(CREATOR_A).claimed)).toBe(amount);
+    h.expectError('NothingToClaim', await claimCreator(t1, CREATOR_A));
+    checkInvariants('nach claim_creator');
+  });
+
+  it('sweep_creator: erst 180 Tage nach der letzten Gutschrift, auch bei gesetztem Besitzer; Rest geht an die Treasury', async () => {
+    const amountB = vaultOf(CREATOR_B);
+    expect(amountB).toBeGreaterThan(0n);
+    h.expectError('CreatorNotExpired', await sweep(CREATOR_B));
+    h.warp(179 * 86_400);
+    h.expectError('CreatorNotExpired', await sweep(CREATOR_B));
+    h.warp(86_400);
+    h.expectError('NotAuthorized', await sweep(CREATOR_B, t2.keypair));
+    const treasuryBefore = h.tokenBalance(treasury);
+    (await sweep(CREATOR_B))();
+    expect(h.tokenBalance(treasury) - treasuryBefore).toBe(amountB);
+    expect(big(creatorOf(CREATOR_B).swept)).toBe(amountB);
+    expect(vaultOf(CREATOR_B)).toBe(0n);
+    h.expectError('NothingToClaim', await sweep(CREATOR_B));
+    // verifizierter Creator (Void-Markt A, Besitzer t3) verfällt genauso
+    const idA = BATTLE_CREATOR_VOID * 10n + 1n;
+    (await setOwner(idA, t3.keypair.publicKey))();
+    (await sweep(idA))();
+    expect(vaultOf(idA)).toBe(0n);
+    checkInvariants('nach sweep_creator');
   });
 });
