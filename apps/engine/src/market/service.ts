@@ -47,6 +47,8 @@ const SWEEP_MS = 5_000;
 /** Nachlauf für credit_creators (PLAN §14): DB-Warteschlange alle 2 min, höchstens so viele Versuche je Markt. */
 const CREDIT_SWEEP_MS = 120_000;
 const CREDIT_MAX_ATTEMPTS = 3;
+/** Markt-Konten schließen (PLAN §14.7): nach dem Settlement direkt, Nachlauf über die DB, höchstens so viele Versuche. */
+const CLOSE_MAX_ATTEMPTS = 3;
 /** Spiegel-Abgleich mit der Chain: ein RPC-Aufruf für alle offenen Märkte. */
 const RECONCILE_MS = 10_000;
 
@@ -149,6 +151,25 @@ export function startMarketService({ keeper, db, l0, signTick }: MarketServiceDe
   async function afterSettlement(battleId: string) {
     await keep("crank", keeper.crankClaims(battleId));
     await creditCreators(battleId);
+    await closeMarkets([battleId]);
+  }
+
+  /** Konten schließen: `closed` und `gone` ⇒ abhaken; `not_closable` (Restposition, Gutschrift fehlt) ⇒ Versuch zählen, der Nachlauf kommt wieder. */
+  async function closeMarkets(battleIds: string[], countAttempt = true) {
+    if (!battleIds.length) return;
+    try {
+      const r = await keeper.closeMarkets(battleIds);
+      for (const [id, outcome] of r) {
+        if (outcome === "closed" || outcome === "gone") {
+          await db.markMarketClosed(id);
+          if (outcome === "closed") metrics.inc("markets_closed");
+        } else if (countAttempt) await db.bumpCloseAttempts(id);
+      }
+    } catch (e: any) {
+      metrics.inc("keeper_errors");
+      console.error(`keeper close_market: ${e?.message || e}`);
+      if (countAttempt) for (const id of battleIds) await db.bumpCloseAttempts(id);
+    }
   }
 
   /** Eine Gutschrift versuchen: erledigt (auch „schon gutgeschrieben“/„nichts zu tun“) ⇒ abhaken, sonst Versuch zählen
@@ -322,6 +343,9 @@ export function startMarketService({ keeper, db, l0, signTick }: MarketServiceDe
       // Beanspruchen zählt den Versuch; nur Märkte, die seit mindestens einer Minute abgeschlossen sind (der direkte Weg läuft noch)
       const due = (await db.claimMarketsAwaitingCreatorCredit(CREDIT_MAX_ATTEMPTS, Date.now() - 60_000)) ?? [];
       for (const m of due) if (!recs.get(m.battleId)?.mirror?.open) await creditCreators(m.battleId, false);
+      // danach Konten schließen, deren Gutschrift steht und deren Claims durch sind (Versuch beim Beanspruchen gezählt)
+      const closable = (await db.claimMarketsAwaitingClose(CLOSE_MAX_ATTEMPTS, Date.now() - 60_000)) ?? [];
+      await closeMarkets(closable.map((m) => m.battleId).filter((id) => !recs.get(id)?.mirror?.open), false);
     } finally {
       crediting = false;
     }

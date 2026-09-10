@@ -70,4 +70,6 @@ pub enum BattleError {
     CreatorNotExpired,
     #[msg("Creator shares of this market were already credited")]
     CreatorsAlreadyCredited,
+    #[msg("Market cannot be closed yet: open, positions unclaimed or creator shares not credited")]
+    MarketNotClosable,
 }

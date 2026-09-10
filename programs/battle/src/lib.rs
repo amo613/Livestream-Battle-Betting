@@ -20,6 +20,7 @@ pub use instructions::admin::init_lp_vault::*;
 pub use instructions::admin::update_config::*;
 pub use instructions::admin::set_creator_owner::*;
 pub use instructions::admin::sweep_creator::*;
+pub use instructions::keeper::close_market::*;
 pub use instructions::keeper::credit_creators::*;
 pub use instructions::user::claim_creator::*;
 pub use instructions::keeper::open_market::*;
@@ -137,6 +138,11 @@ pub mod battle {
     /// Verfall: 180 Tage nach der letzten Gutschrift geht der Rest an die Treasury (Admin oder Keeper).
     pub fn sweep_creator(ctx: Context<SweepCreator>, tiktok_user_id: u64) -> Result<()> {
         instructions::admin::sweep_creator::handler(ctx, tiktok_user_id)
+    }
+
+    /// Markt-Konto schließen, Rent-Pfand an den Keeper (PLAN §14.7): abgeschlossen, abgeholt, gutgeschrieben.
+    pub fn close_market(ctx: Context<CloseMarket>) -> Result<()> {
+        instructions::keeper::close_market::handler(ctx)
     }
 
     pub fn claim(ctx: Context<Claim>) -> Result<()> {

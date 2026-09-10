@@ -756,6 +756,72 @@ export type Battle = {
       "args": []
     },
     {
+      "name": "closeMarket",
+      "docs": [
+        "Markt-Konto schließen, Rent-Pfand an den Keeper (PLAN §14.7): abgeschlossen, abgeholt, gutgeschrieben."
+      ],
+      "discriminator": [
+        88,
+        154,
+        248,
+        186,
+        48,
+        14,
+        123,
+        244
+      ],
+      "accounts": [
+        {
+          "name": "keeper",
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "config",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "market",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  109,
+                  97,
+                  114,
+                  107,
+                  101,
+                  116
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "market.battleId",
+                "account": "market"
+              }
+            ]
+          }
+        }
+      ],
+      "args": []
+    },
+    {
       "name": "createSession",
       "discriminator": [
         242,
@@ -2923,6 +2989,19 @@ export type Battle = {
       ]
     },
     {
+      "name": "marketClosed",
+      "discriminator": [
+        86,
+        91,
+        119,
+        43,
+        94,
+        0,
+        217,
+        113
+      ]
+    },
+    {
       "name": "marketOpened",
       "discriminator": [
         98,
@@ -3171,6 +3250,11 @@ export type Battle = {
       "code": 6033,
       "name": "creatorsAlreadyCredited",
       "msg": "Creator shares of this market were already credited"
+    },
+    {
+      "code": 6034,
+      "name": "marketNotClosable",
+      "msg": "Market cannot be closed yet: open, positions unclaimed or creator shares not credited"
     }
   ],
   "types": [
@@ -3844,6 +3928,26 @@ export type Battle = {
                 46
               ]
             }
+          }
+        ]
+      }
+    },
+    {
+      "name": "marketClosed",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "market",
+            "type": "pubkey"
+          },
+          {
+            "name": "battleId",
+            "type": "u64"
+          },
+          {
+            "name": "timestamp",
+            "type": "i64"
           }
         ]
       }

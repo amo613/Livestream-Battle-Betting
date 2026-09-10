@@ -3,7 +3,8 @@
 import { getAssociatedTokenAddressSync } from '@solana/spl-token';
 import { ComputeBudgetProgram, Keypair, PublicKey, Transaction, type Connection } from '@solana/web3.js';
 import { sendAndConfirmByPolling } from '../solana/confirm.ts';
-import { claimIx, creditCreatorsIx, marketPda, openMarketIx, postTickIx, resolveIx, setCreatorOwnerIx, setHaltIx, voidMarketIx, type BattleProgram, type OpenMarketArgs, type TickArgs } from './client.ts';
+import { isRateLimited } from '../solana/rpc.ts';
+import { claimIx, closeMarketIx, creditCreatorsIx, marketPda, openMarketIx, postTickIx, resolveIx, setCreatorOwnerIx, setHaltIx, voidMarketIx, type BattleProgram, type OpenMarketArgs, type TickArgs } from './client.ts';
 import { fetchPositions, type PositionView } from './reader.ts';
 
 export interface KeeperOps {
@@ -18,7 +19,11 @@ export interface KeeperOps {
   creditCreators(battleId: bigint, creatorA: bigint, creatorB: bigint): Promise<string>;
   /** Besitzer-Wallet nach der Bio-Verifikation eintragen. */
   setCreatorOwner(tiktokUserId: bigint, owner: PublicKey): Promise<string>;
+  /** Markt-Konten schließen (PLAN §14.7), bis zu CLOSE_BATCH je Transaktion; Signaturen. Eine nicht schließbare Adresse lässt die ganze Tx scheitern, dann einzeln. */
+  closeMarkets(battleIds: bigint[]): Promise<{ closed: bigint[]; failed: { battleId: bigint; error: string }[]; signatures: string[] }>;
 }
+
+export const CLOSE_BATCH = 20;
 
 const PRIORITY_FEE_MICROLAMPORTS = 20_000;
 
@@ -33,6 +38,33 @@ export const createKeeperOps = (connection: Connection, program: BattleProgram, 
     setHalt: async (battleId, halted) => send([await setHaltIx(program, keeper.publicKey, battleId, halted)]),
     resolve: async (battleId, winner, scoreA, scoreB, endMs) => send([await resolveIx(program, keeper.publicKey, battleId, winner, scoreA, scoreB, endMs)]),
     voidMarket: async (battleId, reason) => send([await voidMarketIx(program, keeper.publicKey, battleId, reason)]),
+    closeMarkets: async (battleIds) => {
+      const closed: bigint[] = [];
+      const failed: { battleId: bigint; error: string }[] = [];
+      const signatures: string[] = [];
+      // 429 und andere RPC-Ausfälle werden NICHT als „gescheitert“ verbucht, sondern geworfen: der Keeper weicht dann
+      // auf den nächsten Key aus (acrossLanes) und versucht die restlichen Märkte später erneut.
+      const one = async (id: bigint) => {
+        try {
+          signatures.push(await send([await closeMarketIx(program, keeper.publicKey, id)]));
+          closed.push(id);
+        } catch (err) {
+          if (isRateLimited(err)) throw err;
+          failed.push({ battleId: id, error: err instanceof Error ? (err.message.split('\n')[0] ?? '') : String(err) });
+        }
+      };
+      for (let i = 0; i < battleIds.length; i += CLOSE_BATCH) {
+        const slice = battleIds.slice(i, i + CLOSE_BATCH);
+        try {
+          signatures.push(await send(await Promise.all(slice.map((id) => closeMarketIx(program, keeper.publicKey, id)))));
+          closed.push(...slice);
+        } catch (err) {
+          if (isRateLimited(err)) throw err;
+          for (const id of slice) await one(id); // ein nicht schließbarer Markt darf die anderen nicht blockieren
+        }
+      }
+      return { closed, failed, signatures };
+    },
     creditCreators: async (battleId, creatorA, creatorB) => send([await creditCreatorsIx(program, keeper.publicKey, battleId, creatorA, creatorB, usdcMint)]),
     setCreatorOwner: async (tiktokUserId, owner) => send([await setCreatorOwnerIx(program, keeper.publicKey, tiktokUserId, owner, usdcMint)]),
     crankClaims: async (battleId, known) => {

@@ -89,6 +89,9 @@ export const markets = pgTable('markets', {
   /** credit_creators gelandet (PLAN §14); null = steht aus, 0 = vor dem Feature abgeschlossen (nichts zu tun) */
   creatorsCreditedMs: ms('creators_credited_ms'),
   creditAttempts: integer('credit_attempts').notNull().default(0),
+  /** close_market gelandet (PLAN §14.7); null = steht aus */
+  closedMs: ms('closed_ms'),
+  closeAttempts: integer('close_attempts').notNull().default(0),
 });
 
 export const trades = pgTable(

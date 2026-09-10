@@ -21,6 +21,8 @@ export interface Keeper {
   crankClaims(battleId: string): Promise<void>;
   /** Creator-Anteile eines abgeschlossenen Markts überweisen (PLAN §14). `skipped`: keine Anteile (kein Trade), nichts zu tun. */
   creditCreators(battleId: string): Promise<"credited" | "already" | "skipped">;
+  /** Markt-Konten schließen (PLAN §14.7). `gone`: Konto existiert nicht mehr; `not_closable`: Positionen offen oder Anteile nicht gutgeschrieben. */
+  closeMarkets(battleIds: string[]): Promise<Map<string, "closed" | "gone" | "not_closable" | "error">>;
   /** RPC-Zähler pro Key und Methode als Text (Health, Ops-Bot). */
   stats(): string;
   /** Beim Herunterfahren: laufende Auflösungen/Voids bis zu `timeoutMs` abwarten, damit Gewinner ausgezahlt statt erstattet werden. */

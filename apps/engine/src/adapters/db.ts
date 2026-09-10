@@ -1,7 +1,7 @@
 // Adapter Postgres: einzige Stelle, an der die Engine in die DB schreibt. Fehler werden geloggt und
 // gezählt, nie nach oben geworfen (das Oracle läuft weiter, wenn Neon hakt).
 import { pool } from "@cbm/db/client";
-import { getRatings, insertEvent, insertTick, pruneOlderThan, updateRatings, upsertBattle, upsertCreator, upsertMarket, type BattleRow, type MarketRow, claimMarketsAwaitingCreatorCredit, markCreatorsCredited, bumpCreditAttempts } from "@cbm/db/queries/engine";
+import { getRatings, insertEvent, insertTick, pruneOlderThan, updateRatings, upsertBattle, upsertCreator, upsertMarket, type BattleRow, type MarketRow, claimMarketsAwaitingCreatorCredit, markCreatorsCredited, bumpCreditAttempts, claimMarketsAwaitingClose, markMarketClosed, bumpCloseAttempts } from "@cbm/db/queries/engine";
 import { ELO_START } from "@cbm/domain/rating/elo";
 import type { BattleTick, Creator } from "@cbm/domain/types";
 import * as metrics from "../oracle/metrics.ts";
@@ -43,6 +43,10 @@ export const dbAdapter = {
   claimMarketsAwaitingCreatorCredit: (maxAttempts: number, settledBeforeMs: number) => guard("awaitingCredit", claimMarketsAwaitingCreatorCredit(maxAttempts, settledBeforeMs)),
   markCreatorsCredited: (battleId: string) => guard("markCredited", markCreatorsCredited(battleId, Date.now())),
   bumpCreditAttempts: (battleId: string) => guard("bumpCredit", bumpCreditAttempts(battleId)),
+  /** Markt-Konten schließen (PLAN §14.7) */
+  claimMarketsAwaitingClose: (maxAttempts: number, settledBeforeMs: number) => guard("awaitingClose", claimMarketsAwaitingClose(maxAttempts, settledBeforeMs)),
+  markMarketClosed: (battleId: string) => guard("markClosed", markMarketClosed(battleId, Date.now())),
+  bumpCloseAttempts: (battleId: string) => guard("bumpClose", bumpCloseAttempts(battleId)),
   close: () => pool.end(),
 };
 

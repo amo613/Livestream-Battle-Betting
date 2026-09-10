@@ -7,7 +7,7 @@ import { insertEventOnce } from './queries/engine.ts';
 import { insertTrades, marketsByPubkeys, type TradeRow } from './queries/web.ts';
 
 const str = (v: unknown) => String(v);
-const CREATOR_EVENTS = new Set(['creatorCredited', 'creatorOwnerSet', 'creatorClaimed', 'creatorSwept']);
+const CREATOR_EVENTS = new Set(['creatorCredited', 'creatorOwnerSet', 'creatorClaimed', 'creatorSwept', 'marketClosed']);
 /** Event-Daten (BN, Pubkey) als Strings, damit sie in jsonb passen. */
 const serializable = (d: Record<string, unknown>) => Object.fromEntries(Object.entries(d).map(([k, v]) => [k, v == null || typeof v === 'number' || typeof v === 'boolean' ? v : str(v)]));
 

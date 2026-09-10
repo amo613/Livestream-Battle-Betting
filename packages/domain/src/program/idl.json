@@ -750,6 +750,72 @@
       "args": []
     },
     {
+      "name": "close_market",
+      "docs": [
+        "Markt-Konto schließen, Rent-Pfand an den Keeper (PLAN §14.7): abgeschlossen, abgeholt, gutgeschrieben."
+      ],
+      "discriminator": [
+        88,
+        154,
+        248,
+        186,
+        48,
+        14,
+        123,
+        244
+      ],
+      "accounts": [
+        {
+          "name": "keeper",
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "config",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "market",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  109,
+                  97,
+                  114,
+                  107,
+                  101,
+                  116
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "market.battle_id",
+                "account": "Market"
+              }
+            ]
+          }
+        }
+      ],
+      "args": []
+    },
+    {
       "name": "create_session",
       "discriminator": [
         242,
@@ -2917,6 +2983,19 @@
       ]
     },
     {
+      "name": "MarketClosed",
+      "discriminator": [
+        86,
+        91,
+        119,
+        43,
+        94,
+        0,
+        217,
+        113
+      ]
+    },
+    {
       "name": "MarketOpened",
       "discriminator": [
         98,
@@ -3165,6 +3244,11 @@
       "code": 6033,
       "name": "CreatorsAlreadyCredited",
       "msg": "Creator shares of this market were already credited"
+    },
+    {
+      "code": 6034,
+      "name": "MarketNotClosable",
+      "msg": "Market cannot be closed yet: open, positions unclaimed or creator shares not credited"
     }
   ],
   "types": [
@@ -3838,6 +3922,26 @@
                 46
               ]
             }
+          }
+        ]
+      }
+    },
+    {
+      "name": "MarketClosed",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "market",
+            "type": "pubkey"
+          },
+          {
+            "name": "battle_id",
+            "type": "u64"
+          },
+          {
+            "name": "timestamp",
+            "type": "i64"
           }
         ]
       }

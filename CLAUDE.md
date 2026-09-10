@@ -100,7 +100,8 @@ der minimale Code, der funktioniert.
   Market-Service schließt den Spiegel vor dem Chain-Aufruf, entfernt das Battle nach `closed` (letzte Nachricht ist
   `removed`, der Browser ignoriert spätere Pushes) und räumt als Netz nach 2 min ohne Aktivität. Regeln in
   `domain/rules/market.ts` (`isBattleOver`, `closeReason`).
-- Programm-Stand Slot 495824424 (09.09.2026, Creator-Beteiligung: `credit_creators`, `set_creator_owner`, `claim_creator`,
+- Programm-Stand Slot 496195875 (10.09.2026, `close_market` und Uhr-Prüfung in `open_market`, PLAN.md §14.7; 816 KB von
+  816 KB allokiert, nächstes Upgrade braucht `extend`). Davor Slot 495824424 (09.09.2026, Creator-Beteiligung: `credit_creators`, `set_creator_owner`, `claim_creator`,
   `sweep_creator`, 805 KB nach `extend` um 160 KB). Davor Slot 495158628 (08.09.2026, Pull-Oracle: `buy_with_tick`/`sell_with_tick`).
   Davor Slot 494014351 (06.09.2026): Vault führt `open_exposure_usd` (NAV = owned − open_exposure), Position
   trägt `rent_payer` (Rent geht beim Claim-Crank an den Session-Key zurück), Sell prüft den Hausdeckel,
@@ -133,7 +134,9 @@ der minimale Code, der funktioniert.
   `api-live/user/room`, Arcjet 5 je 30 min), `claim_creator` nur durch den Besitzer, `sweep_creator` nach 180 Tagen ohne
   Gutschrift. Guthaben und Claim liegen auf `/account` je verifiziertem Profil (`GET /api/creators/claim`), die Creator-Seite
   ist öffentlich. Engine crankt die Gutschrift nach jedem Settlement, Nachlauf über die DB (`creators_credited_ms`).
-  Kontostände kommen NUR von der Chain (`fetchCreator`). Poll-Takt nach Restzeit: 2 s, 500 ms unter 60 s, 250 ms unter 20 s
+  Kontostände kommen NUR von der Chain (`fetchCreator`). Markt-Konten werden nach Crank und Gutschrift geschlossen
+  (`close_market`, Rent-Pfand zurück an den Keeper, DB-Nachlauf `closed_ms`; Befund 10.09.2026: 15 SOL Pfand am Tag bei
+  7.500 Märkten, 99,8 % ohne Trade). Poll-Takt nach Restzeit: 2 s, 500 ms unter 60 s, 250 ms unter 20 s
   (`oracle/poll-rate.ts`), Metriken je Stufe in `/health` und Bot `/health`, Alarm ab 5 % Fehlern.
 
 ## Tests sind Pflicht, nicht Kür

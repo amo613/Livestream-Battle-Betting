@@ -44,8 +44,7 @@ export const planCrank = <M extends MarketClock>(markets: M[], failures: Map<str
   return due;
 };
 
-/** 429 von Helius/Alchemy: web3.js wirft „429 Too Many Requests“, Helius auch JSON-RPC -32429 „rate limited“. */
-export const isRateLimited = (e: unknown): boolean => /429|rate limited/i.test(String((e as { message?: string })?.message ?? e));
+export { isRateLimited } from "@cbm/domain/solana/rpc";
 
 /**
  * Ein Send über die Keys der Reihe nach: der erste Key, der nicht drosselt, gewinnt. Nur 429 führt zum nächsten Key

@@ -368,3 +368,7 @@ export const updateConfigIx = (program: BattleProgram, admin: PublicKey, u: Conf
     .updateConfig(null, null, u.paused ?? null, u.feeBaseBps ?? null, u.feeRampBps ?? null, null, u.protocolFeeShareBps ?? null, u.creatorFeeShareBps ?? null)
     .accountsStrict({ admin, config: configPda() })
     .instruction();
+
+/** Markt-Konto schließen (PLAN §14.7), Pfand an den Keeper. */
+export const closeMarketIx = (program: BattleProgram, keeper: PublicKey, battleId: bigint) =>
+  program.methods.closeMarket().accountsStrict({ keeper, config: configPda(), market: marketPda(battleId) }).instruction();

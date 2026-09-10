@@ -377,6 +377,25 @@ export class SolanaKeeper implements Keeper {
     }
   }
 
+  /** Markt-Konten schließen (PLAN §14.7): erst prüfen, was noch existiert, dann gebündelt senden; Ergebnis je Markt. */
+  async closeMarkets(battleIds: string[]): Promise<Map<string, "closed" | "gone" | "not_closable" | "error">> {
+    const out = new Map<string, "closed" | "gone" | "not_closable" | "error">();
+    if (!battleIds.length) return out;
+    const existing = await fetchMarketsByIds(this.connection, this.program, battleIds.map(BigInt));
+    const known = new Set(existing.map((m) => m.battleId.toString()));
+    for (const id of battleIds) if (!known.has(id)) out.set(id, "gone");
+    const todo = existing.filter((m) => m.status === MARKET_STATUS.RESOLVED || m.status === MARKET_STATUS.VOID).map((m) => m.battleId);
+    for (const m of existing) if (!(m.status === MARKET_STATUS.RESOLVED || m.status === MARKET_STATUS.VOID)) out.set(m.battleId.toString(), "not_closable");
+    if (!todo.length) return out;
+    const r = await this.send((ops) => ops.closeMarkets(todo));
+    for (const id of r.closed) out.set(id.toString(), "closed");
+    for (const f of r.failed) out.set(f.battleId.toString(), f.error.includes("MarketNotClosable") ? "not_closable" : "error");
+    metrics.inc("keeper_close", r.closed.length);
+    if (r.closed.length) console.log(`[keeper] close_market ${r.closed.length} Konten, ${r.failed.length} nicht schließbar`);
+    for (const sig of r.signatures) await recordTradesFromChain(this.connection, sig).catch((e) => console.warn(`[keeper] close events nicht gespeichert ${sig.slice(0, 12)}…: ${firstLine(e)}`));
+    return out;
+  }
+
   /** Wer sendet, schreibt: Claim-Events der Crank-Transaktionen ins Read-Model (Portfolio, Leaderboard). */
   private async recordClaims(sigs: string[]) {
     for (const sig of sigs) {

@@ -150,3 +150,10 @@ pub struct CreatorSwept {
     pub amount: u64,
     pub timestamp: i64,
 }
+
+#[event]
+pub struct MarketClosed {
+    pub market: Pubkey,
+    pub battle_id: u64,
+    pub timestamp: i64,
+}

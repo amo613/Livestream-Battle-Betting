@@ -106,6 +106,19 @@ export const fetchMarketsByPubkeys = async (connection: Connection, program: Bat
  *  geschlossen; ohne Filter käme jeder je geöffnete Markt zurück (Befund 06.09.2026: 720 × alle Konten am Tag). */
 export const MARKET_STATUS_OFFSET = 8 + 8 + 8 + 8;
 
+/** Märkte nach Status per memcmp (Status 0/1 offen, 2/3 abgeschlossen); nie ohne Filter, es gibt zehntausende Konten. */
+export const fetchMarketsByStatus = async (connection: Connection, program: BattleProgram, statuses: number[]): Promise<MarketView[]> => {
+  const byStatus = (status: number) =>
+    connection.getProgramAccounts(BATTLE_PROGRAM_ID, {
+      filters: [
+        { memcmp: { offset: 0, bytes: disc('market').toString('base64'), encoding: 'base64' as const } },
+        { memcmp: { offset: MARKET_STATUS_OFFSET, bytes: Buffer.from([status]).toString('base64'), encoding: 'base64' as const } },
+      ],
+    });
+  const all = (await Promise.all(statuses.map(byStatus))).flat();
+  return all.map((a) => toMarketView(a.pubkey, program.coder.accounts.decode('market', a.account.data)));
+};
+
 export const fetchOpenMarkets = async (connection: Connection, program: BattleProgram): Promise<MarketView[]> => {
   const byStatus = (status: number) =>
     connection.getProgramAccounts(BATTLE_PROGRAM_ID, {

@@ -28,6 +28,10 @@ export class NoopKeeper implements Keeper {
   async crankClaims(battleId: string) {
     log("crank", { battleId });
   }
+  async closeMarkets(battleIds: string[]) {
+    log("close_markets", { battleIds });
+    return new Map(battleIds.map((id) => [id, "closed" as const]));
+  }
   async creditCreators(battleId: string) {
     log("credit_creators", { battleId });
     return "credited" as const;

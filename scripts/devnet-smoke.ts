@@ -93,6 +93,12 @@ const main = async () => {
   if (BigInt(usdcAfter) - BigInt(usdcBefore) !== m.creatorFeesA || after.available !== 0n) throw new Error('Smoke fehlgeschlagen: claim_creator');
   pos = await fetchPositions(connection, program, { market: marketPda(battleId) });
   const v = (await fetchVault(program))!;
+  t('close_market');
+  const solBefore = await connection.getBalance(payer.publicKey);
+  const closed = await ops.closeMarkets([battleId]);
+  const solAfter = await connection.getBalance(payer.publicKey);
+  t(`  geschlossen ${closed.closed.length} · gescheitert ${closed.failed.length} · Payer ${((solAfter - solBefore) / 1e9).toFixed(6)} SOL (Pfand zurück abzüglich Gebühr)`);
+  if (closed.closed.length !== 1 || (await fetchMarket(program, battleId)) !== null) throw new Error('Smoke fehlgeschlagen: close_market');
   t(`  offene Positionen ${pos.length} · vault owned ${fromE6(v.ownedLiquidity)} · locked ${fromE6(v.totalLocked)} · fee pool ${fromE6(v.feePool)} · house pnl ${fromE6(v.cumHousePnl)}`);
   // Die Engine öffnet und schließt währenddessen eigene Märkte; total_locked ist deshalb nur informativ.
   t(`  locked vorher ${fromE6(lockedBefore)} · nachher ${fromE6(v.totalLocked)} (andere Märkte der Engine eingeschlossen)`);

@@ -574,5 +574,65 @@ Badge, Besitzer-Panel, Claim und Teilen-Link; `scripts/update-config.ts`; Smoke 
 **Rechtliche Anmerkung:** verdienende Creator sind Partner eines Vorhersagemarkts. Für Spielgeld unerheblich, vor
 Echtgeld Teil des Gates aus §9.
 
+### 14.7 Markt-Konten schließen: Rent zurückholen (beschlossen 10.09.2026)
+
+**Befund (10.09.2026).** 26.327 Markt-Konten seit dem 04.09., je 273 Byte und 0,002037 SOL Rent-Pfand, nie geschlossen:
+rund 53 SOL festgelegt, bei 7.500 Märkten am Tag 15 SOL täglich mehr. Nur 45 dieser Märkte hatten je einen Trade. Der Payer
+fiel an einem Tag von 387,9 auf 374,5 SOL; Faucet (3,25 SOL gesamt) und Transaktionsgebühren (unter 0,1 SOL am Tag) sind
+nicht die Ursache. Rent ist ein Pfand, das beim Schließen vollständig zurückkommt. Creator-Konten bleiben, wie sie sind
+(Pfand nur bei Trades auf den Creator oder Verifikation, einmalig; siehe oben).
+
+**Regel.** Ein Markt-Konto wird geschlossen, sobald es kein Geld mehr hält und niemand es mehr braucht:
+1. Status Resolved oder Void.
+2. Alle Positionen abgeholt: `shares_out_a == 0`, `shares_out_b == 0`, `cost_basis_total == 0`, `collateral_in == 0`.
+   Der Claim-Crank erledigt das direkt nach dem Settlement und im 2-Minuten-Nachlauf; ein Markt mit einer nicht abgeholten
+   Position bleibt offen, dort liegt echtes Geld.
+3. Creator-Anteile gutgeschrieben (`creators_credited`) oder beide Anteile 0.
+Das Pfand geht an den Keeper zurück, der es beim Öffnen gezahlt hat. Historie (Battles, Trades, Gewinn, Creator-Bilanz) lebt
+in DB und Events, nicht im Konto; die Web-App liest Markt-Konten nur beim Handel (Build-Route) und für offene Positionen,
+also nie für geschlossene Märkte.
+
+**Programm.** Instruction `close_market`: Keeper, Accounts `keeper` (mut, bekommt das Pfand), `config`, `market` (mut,
+`close = keeper`). Prüft die drei Bedingungen, sonst `MarketNotClosable`. Event `MarketClosed { market, battle_id,
+timestamp }`. Kein Layout geändert, keine weitere Instruction.
+
+**Engine.** Nach jedem erfolgreichen Claim-Crank ohne Restpositionen und nach `credit_creators` versucht der Keeper
+`close_market`, gebündelt bis zu 20 je Transaktion. Nachlauf alle 2 min über die DB als Warteschlange (`markets.closed_ms`
+null, `close_attempts` < 3, `creators_credited_ms` nicht null, älteste zuerst); beanspruchen wie beim Creator-Nachlauf.
+Ein Close, der an Restpositionen scheitert, zählt einen Versuch; der Claim-Nachlauf holt die Position nach, danach greift
+der nächste Durchlauf. Rückholung der Altlast: `scripts/close-old-markets.ts` liest alle finalisierten Markt-Konten per
+`getProgramAccounts` (einmalig, Status-Filter), filtert die Bedingungen clientseitig und schließt in Tranchen von 20 je
+Transaktion über Key 4 (rund 1.300 Transaktionen, bei 1 je Sekunde etwa 25 min). Erwartete Rückholung rund 53 SOL.
+
+**DB (Migration 0004).** `markets.closed_ms`, `markets.close_attempts`; Ingest liest `MarketClosed` in `events`.
+
+**Tests (Pflicht).**
+- LiteSVM: Close bei offenem Markt ⇒ `MarketNotClosable`; nach Resolve mit nicht abgeholter Position ⇒ `MarketNotClosable`;
+  nach Claims aller Positionen und `credit_creators` ⇒ Konto weg, Pfand beim Keeper (Kontostand vorher/nachher exakt
+  0,002037 SOL plus Gebühr), Event; Markt ohne Trades direkt nach Resolve schließbar; Void-Markt nach Refunds schließbar;
+  Close mit Creator-Anteilen > 0 vor `credit_creators` ⇒ `MarketNotClosable`; nur der Keeper. Invarianten nach jedem Schritt
+  (geschlossene Märkte tauchen in keiner Summe mehr auf).
+- Engine: Close nach Crank ohne Restpositionen im Service-Test, Nachlauf mit Beanspruchen, Zählen und Abhaken.
+- Devnet: Smoke um `close_market` erweitert (Konto danach nicht mehr lesbar, Payer-Kontostand um das Pfand gestiegen).
+
+**Kosten danach.** Pfand im Umlauf: 28 offene Märkte × 0,002 SOL. Laufend nur Transaktionsgebühren: rund 0,00001 SOL je
+Transaktion, je Markt open, resolve, crank, credit, close ≈ 0,00005 SOL, bei 7.500 Märkten am Tag unter 0,5 SOL statt 15.
+
+**Deploy-Reihenfolge.** Programm-Upgrade (Binary wächst wenig, `extend` prüfen), IDL-Sync, Migration 0004, Engine und Web
+aus demselben Commit, danach `close-old-markets.ts` bei laufender Engine (die Altlast ist abgeschlossen, die Engine fasst sie
+nicht an). Aufwand rund ein Tag.
+
+**Stand 10.09.2026:** umgesetzt und deployt (Slot 496195875, Migration 0004, 3 neue LiteSVM-Tests, Service-Test für den
+Nachlauf, Smoke inkl. close). Altlast-Script gelaufen, siehe DEPLOY.md.
+
+**Geschlossene Adressen.** Die Markt-Adresse ist aus der Battle-ID abgeleitet; nach dem Schließen ist sie frei, und nur der
+Keeper könnte dort per `open_market` ein neues Konto anlegen. Das verhindern zwei Prüfungen: die Engine öffnet nur laufende
+1v1-Battles mit mindestens 90 s Restzeit (`shouldOpenMarket`), und `open_market` bekommt mit diesem Upgrade eine Uhr-Prüfung
+`start_ms / 1000 + duration_s > now` (Schutz gegen einen Fehler der eigenen Engine, nicht gegen einen bösartigen Keeper, der
+Start und Dauer selbst liefert und als Oracle ohnehin vertraut ist; Befund 10.09.2026: die Prüfung gab es bisher nicht, das
+Programm prüfte nur `tau_s ≤ duration_s`;
+in der DB wurde nie ein Markt nach dem Battle-Ende geöffnet, 0 von 23.649 mit bekanntem Timing). LiteSVM-Test: Öffnen für ein
+laut Uhr beendetes Battle ⇒ `BattleOver`.
+
 ## 15. Quellen (Details in den Recherche-Notizen vom 2026-09-03/04)
 Paradigm pm-AMM (2024) und Moallemi et al. (arXiv 2607.17428, 2026); Stern (JASA 1994); Azuro-vAMM- und Cash-out-Doku; Betfair In-Play-Verzögerung; Solana-Fees/Compute-Doku; Anchor-1.0-Notizen; Phantom-Connect-Doku; Kora (Solana Foundation); Helius Commitment Levels; GGL zu Polymarket (2025); Taylor Wessing (2026); Liveline-Repo; Design-Referenzen (Linear, Vercel Geist, Stripe, Polymarket, Kalshi, Hyperliquid, Robinhood, Twitch „Beyond Purple“, Flashscore, Sofascore); KI-Slop-Merkmale (Developers Digest 2026-04, Solo Design 2026-06, 925 Studios 2026-03).

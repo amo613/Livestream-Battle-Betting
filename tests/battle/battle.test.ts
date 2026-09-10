@@ -21,6 +21,7 @@ import {
   buyWithTickIx,
   claimCreatorIx,
   claimIx,
+  closeMarketIx,
   claimLpFeesIx,
   collateralVaultPda,
   configPda,
@@ -1070,5 +1071,63 @@ describe('Creator-Beteiligung (PLAN.md §14)', () => {
     (await sweep(idA))();
     expect(vaultOf(idA)).toBe(0n);
     checkInvariants('nach sweep_creator');
+  });
+});
+
+describe('Markt-Konten schließen (PLAN.md §14.7)', () => {
+  const closeMarket = async (id: bigint, keeper = h.payer) => {
+    const ix = await closeMarketIx(h.program, keeper.publicKey, id);
+    return () => h.send([ix], [keeper]);
+  };
+  const lamports = (pk: PublicKey) => h.svm.getBalance(pk.toBase58() as never) as bigint;
+
+  it('offener Markt, nicht abgeholte Position und fehlende Creator-Gutschrift blockieren das Schließen; nur der Keeper', async () => {
+    const id = 60n;
+    (await openMarket(id))();
+    h.expectError('MarketNotClosable', await closeMarket(id)); // offen
+    const st = signed(id, { tickId: 1n, tauS: 280, scoreA: 100n, scoreB: 50n, pModelBps: 6_000 });
+    (await buyWithTick(t2, SIDE.A, 30n * USD, st, 0n, id))();
+    h.send([await resolveIx(h.program, h.payer.publicKey, id, WINNER.A, 900n, 100n, h.now() * 1000)], [h.payer]);
+    h.expectError('MarketNotClosable', await closeMarket(id)); // Position offen, Anteile nicht gutgeschrieben
+    (await claim(t2, id))();
+    h.expectError('MarketNotClosable', await closeMarket(id)); // Anteile noch nicht gutgeschrieben
+    const ix = await creditCreatorsIx(h.program, h.payer.publicKey, id, id * 10n + 1n, id * 10n + 2n, h.usdcMint.publicKey);
+    h.send([ix], [h.payer]);
+    h.expectError('NotAuthorized', await closeMarket(id, t1.keypair));
+    const rent = lamports(marketPda(id));
+    const before = lamports(h.payer.publicKey);
+    (await closeMarket(id))();
+    expect(h.exists(marketPda(id))).toBe(false);
+    // Pfand exakt zurück (abzüglich der Tx-Gebühr des Keepers)
+    expect(lamports(h.payer.publicKey) - before + 5_000n).toBe(rent);
+    expect(rent).toBeGreaterThan(2_000_000n); // Rent-Minimum für 273 Byte plus Konto-Overhead (LiteSVM: 2 790 960 Lamports)
+    checkInvariants('nach close_market');
+  });
+
+  it('Markt ohne Trades direkt nach Resolve, Void-Markt nach Refunds; geschlossen bleibt geschlossen', async () => {
+    const empty = 61n;
+    (await openMarket(empty))();
+    h.send([await resolveIx(h.program, h.payer.publicKey, empty, WINNER.B, 1n, 2n, h.now() * 1000)], [h.payer]);
+    (await closeMarket(empty))(); // keine Positionen, keine Anteile ⇒ ohne credit_creators schließbar
+    expect(h.exists(marketPda(empty))).toBe(false);
+    const voided = 62n;
+    (await openMarket(voided))();
+    const st = signed(voided, { tickId: 1n, tauS: 270, scoreA: 10n, scoreB: 10n, pModelBps: 5_000 });
+    (await buyWithTick(t3, SIDE.B, 25n * USD, st, 0n, voided))();
+    h.send([await voidMarketIx(h.program, h.payer.publicKey, voided, 5)], [h.payer]);
+    h.expectError('MarketNotClosable', await closeMarket(voided));
+    (await claim(t3, voided))();
+    h.send([await creditCreatorsIx(h.program, h.payer.publicKey, voided, voided * 10n + 1n, voided * 10n + 2n, h.usdcMint.publicKey)], [h.payer]);
+    (await closeMarket(voided))();
+    expect(h.exists(marketPda(voided))).toBe(false);
+    // zweites Schließen: das Konto gibt es nicht mehr, Anchor lehnt beim Laden ab
+    h.expectError('AccountNotInitialized', await closeMarket(voided));
+    checkInvariants('nach Schließen von leerem und Void-Markt');
+  });
+
+  it('open_market lehnt ein laut Uhr beendetes Battle ab (geschlossene Adresse wird nicht wiederbelebt)', async () => {
+    const ix = await openMarketIx(h.program, h.payer.publicKey, { battleId: 61n, creatorA: 611n, creatorB: 612n, p0Bps: 5_000, l0: L0, durationS: DURATION, startMs: (h.now() - DURATION - 5) * 1000, tauS: 0 });
+    h.expectError('BattleOver', () => h.send([ix], [h.payer]));
+    expect(h.exists(marketPda(61n))).toBe(false);
   });
 });

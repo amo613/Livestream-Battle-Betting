@@ -19,6 +19,10 @@
 > Slot 495809901, 805 320 B. Vorher `extend` um 163 840 B (652 536 → 816 376). Danach `scripts/update-config.ts`
 > (120/200/1667/2500) und Migration 0003 auf Neon. Smoke (inkl. credit → set_owner → claim) und Session-Smoke OK.
 > Nachtrag (Review): Slot 495824424, 805 440 B, `credit_creators` überspringt Seiten ohne Gebühren (keine Frist, kein Event).
+> Upgrade 10.09.2026 (PLAN.md §14.7: `close_market` gibt das Rent-Pfand abgeschlossener, abgeholter, gutgeschriebener Märkte an
+> den Keeper zurück; `open_market` prüft die Uhr): Slot 496195875, 816 168 B von 816 376 allokiert (nächstes Upgrade braucht
+> `extend`). Migration 0004 (`markets.closed_ms`, `close_attempts`). Danach `scripts/close-old-markets.ts` für die Altlast
+> (31.524 Konten, rund 64 SOL). Smoke inkl. close OK.
 
 ## Programm & Authority
 
@@ -130,7 +134,17 @@ npx tsx scripts/update-config.ts           # 1,2 % Basis, 2 % Rampe, 25 % Creato
 ```
 Direkt nach dem Programm-Upgrade ausführen, BEVOR Engine und Web mit dem neuen `CONFIG_PARAMS` deployen: Spiegel und
 Web-Quote rechnen mit diesen Werten, die Chain muss dieselben haben (sonst SharesBelowMinimum bei jedem Trade).
-Danach `npm run db:migrate` (Migration 0003: Besitzer-Spalten, `creator_claims`, `creators_credited_ms`, `trades.creator_fee`).
+Danach `npm run db:migrate` (Migration 0003: Besitzer-Spalten, `creator_claims`, `creators_credited_ms`, `trades.creator_fee`;
+Migration 0004: `closed_ms`, `close_attempts`).
+
+### Markt-Konten schließen (PLAN.md §14.7)
+
+```bash
+npx tsx scripts/close-old-markets.ts --dry    # zählt schließbare Konten und das Pfand
+npx tsx scripts/close-old-markets.ts          # schließt in Tranchen von 20 je Tx über Key 4, bei laufender Engine erlaubt
+```
+Die Engine schließt neue Märkte selbst (nach Crank und Gutschrift, Nachlauf alle 2 min). Das Script ist nur für die Altlast
+und für Märkte, deren Nachlauf nach 3 Versuchen aufgegeben hat.
 
 ## Schritt 5 — Bootstrap (idempotent)
 

@@ -44,6 +44,11 @@ class RecordingKeeper implements Keeper {
   async crankClaims(battleId: string) {
     this.rec("crankClaims", battleId);
   }
+  closeOutcome: "closed" | "gone" | "not_closable" | "error" = "closed";
+  async closeMarkets(battleIds: string[]) {
+    this.rec("closeMarkets", battleIds);
+    return new Map(battleIds.map((id) => [id, this.closeOutcome]));
+  }
   creditOutcome: "credited" | "already" | "skipped" = "credited";
   creditError: Error | null = null;
   async creditCreators(battleId: string) {
@@ -76,6 +81,9 @@ const fakeDb = () => ({
   claimMarketsAwaitingCreatorCredit: vi.fn(async (): Promise<{ battleId: string; attempts: number }[] | undefined> => []),
   markCreatorsCredited: vi.fn(async () => undefined),
   bumpCreditAttempts: vi.fn(async () => undefined),
+  claimMarketsAwaitingClose: vi.fn(async (): Promise<{ battleId: string; attempts: number }[] | undefined> => []),
+  markMarketClosed: vi.fn(async () => undefined),
+  bumpCloseAttempts: vi.fn(async () => undefined),
 });
 
 async function replay(rows: Row[]) {
@@ -118,7 +126,7 @@ describe("market service", () => {
     expect(db.ratings).toHaveBeenCalledWith([track.finished[0]!.hostUserId, track.finished[0]!.rivalUserId]);
 
     // Pull-Oracle: der Keeper sendet weder Ticks noch Halts; jeder Oracle-Tick wird im Spiegel angewendet und gepusht
-    expect(keeper.names().every((n) => n === "openMarket" || n === "resolve" || n === "crankClaims" || n === "creditCreators")).toBe(true);
+    expect(keeper.names().every((n) => n === "openMarket" || n === "resolve" || n === "crankClaims" || n === "creditCreators" || n === "closeMarkets")).toBe(true);
     expect(db.tick.mock.calls.length).toBeGreaterThan(5);
 
     // Ergebnis kommt erst ~20 s nach Ende, bis dahin pending; danach resolve + crank, einmal
@@ -131,6 +139,10 @@ describe("market service", () => {
     expect(keeper.of("creditCreators").map((c) => c.args[0])).toEqual([id]);
     expect(keeper.names().indexOf("creditCreators")).toBeGreaterThan(keeper.names().indexOf("crankClaims"));
     expect(db.markCreatorsCredited).toHaveBeenCalledWith(id);
+    // Markt-Konto schließen (PLAN §14.7): nach Crank und Gutschrift, in der DB abgehakt
+    expect(keeper.of("closeMarkets").map((c) => c.args[0])).toEqual([[id]]);
+    expect(keeper.names().indexOf("closeMarkets")).toBeGreaterThan(keeper.names().indexOf("creditCreators"));
+    expect(db.markMarketClosed).toHaveBeenCalledWith(id);
     expect(db.updateRatings).toHaveBeenCalledTimes(1);
     const [ra, rb] = db.updateRatings.mock.calls[0] as unknown as [{ rating: number; won: boolean }, { rating: number; won: boolean }];
     expect(ra.won).toBe(true);
@@ -375,6 +387,29 @@ describe("market service: creator credit sweep", () => {
     await vi.advanceTimersByTimeAsync(120_000);
     expect(db.markCreatorsCredited).toHaveBeenCalledWith("other");
     expect(db.event).not.toHaveBeenCalledWith("creators_credited", "other", {});
+    svc.stop();
+  });
+  it("Markt-Konto schließen: Restposition zählt einen Versuch, der Nachlauf schließt später; „gone“ gilt als erledigt", async () => {
+    const keeper = new RecordingKeeper();
+    const db = fakeDb();
+    keeper.closeOutcome = "not_closable";
+    const svc = startMarketService(deps(keeper, db));
+    const rows = loadFixture("normal_result");
+    const id = "7681420848466725640";
+    await replay([...rows, { ...rows[rows.length - 1]!, t: rows[rows.length - 1]!.t + 20_000 }]);
+    expect(keeper.of("closeMarkets")).toHaveLength(1);
+    expect(db.bumpCloseAttempts).toHaveBeenCalledWith(id);
+    expect(db.markMarketClosed).not.toHaveBeenCalled();
+    keeper.closeOutcome = "closed";
+    db.claimMarketsAwaitingClose.mockResolvedValueOnce([{ battleId: id, attempts: 2 }]);
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(keeper.of("closeMarkets")).toHaveLength(2);
+    expect(db.markMarketClosed).toHaveBeenCalledWith(id);
+    expect(db.bumpCloseAttempts).toHaveBeenCalledTimes(1); // Nachlauf zählt beim Beanspruchen, nicht hier
+    keeper.closeOutcome = "gone";
+    db.claimMarketsAwaitingClose.mockResolvedValueOnce([{ battleId: "old", attempts: 1 }]);
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(db.markMarketClosed).toHaveBeenCalledWith("old");
     svc.stop();
   });
 });

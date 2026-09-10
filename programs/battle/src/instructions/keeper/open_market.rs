@@ -32,6 +32,10 @@ pub(crate) fn handler(ctx: Context<OpenMarket>, p: OpenMarketParams) -> Result<(
     require!(p.duration_s > 0 && p.duration_s <= MAX_DURATION_S, BattleError::InvalidParam);
     require!(p.tau_s <= p.duration_s, BattleError::InvalidParam);
     require!(p.creator_a != p.creator_b, BattleError::InvalidParam);
+    // Uhr-Prüfung (PLAN §14.7): kein Markt für ein Battle, das laut Start und Dauer schon vorbei ist. Schutz gegen einen
+    // Fehler der eigenen Engine (geschlossene Adresse für ein beendetes Battle neu anlegen), nicht gegen einen bösartigen
+    // Keeper: Start und Dauer kommen vom Keeper selbst, der als Oracle ohnehin vertraut ist (Scores, Resolve).
+    require!(p.start_ms / 1000 + p.duration_s as i64 > Clock::get()?.unix_timestamp, BattleError::BattleOver);
 
     let config = &ctx.accounts.config;
     let vault = &mut ctx.accounts.lp_vault;

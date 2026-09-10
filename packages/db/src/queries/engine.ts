@@ -117,3 +117,22 @@ export const claimMarketsAwaitingCreatorCredit = async (maxAttempts: number, set
 export const markCreatorsCredited = (battleId: string, ms: number) => db.update(markets).set({ creatorsCreditedMs: ms }).where(eq(markets.battleId, battleId));
 
 export const bumpCreditAttempts = (battleId: string) => db.update(markets).set({ creditAttempts: sql`${markets.creditAttempts} + 1` }).where(eq(markets.battleId, battleId));
+
+// ---- Markt-Konten schließen (PLAN §14.7): DB-Warteschlange wie bei den Creator-Gutschriften ----
+
+export const claimMarketsAwaitingClose = async (maxAttempts: number, settledBeforeMs: number, limit = 100): Promise<{ battleId: string; attempts: number }[]> => {
+  const rows = await db.execute(sql`
+    UPDATE ${markets} SET close_attempts = close_attempts + 1
+    WHERE battle_id IN (
+      SELECT battle_id FROM ${markets}
+      WHERE status IN ('resolved', 'void') AND closed_ms IS NULL AND creators_credited_ms IS NOT NULL
+        AND close_attempts < ${maxAttempts} AND updated_ms < ${settledBeforeMs}
+      ORDER BY updated_ms LIMIT ${limit} FOR UPDATE SKIP LOCKED
+    )
+    RETURNING battle_id, close_attempts`);
+  return (rows.rows as { battle_id: string; close_attempts: number }[]).map((r) => ({ battleId: r.battle_id, attempts: r.close_attempts }));
+};
+
+export const markMarketClosed = (battleId: string, ms: number) => db.update(markets).set({ closedMs: ms }).where(eq(markets.battleId, battleId));
+
+export const bumpCloseAttempts = (battleId: string) => db.update(markets).set({ closeAttempts: sql`${markets.closeAttempts} + 1` }).where(eq(markets.battleId, battleId));
