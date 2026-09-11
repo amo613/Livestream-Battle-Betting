@@ -1,5 +1,6 @@
 // Gewinn-Karte (PLAN §15.3): reine Abbildung aus Battle, Trades der Wallet und Modellpreis-Verlauf. Nur für aufgelöste
-// Märkte, auf denen die Wallet netto gewonnen hat; sonst null (keine Verlierer-Karten).
+// Märkte, auf denen die Wallet netto gewonnen hat (Auszahlung + Verkäufe > Käufe); sonst null (keine Verlierer-Karten).
+// Ein Gewinn durch Verkauf vor dem Ende zählt auch, dann ist die gehandelte Seite nicht zwingend der Battle-Sieger.
 import { battleWithCreators, ticksOf, tradesOfWalletOnMarket } from '@cbm/db/queries/web';
 
 export interface ShareCreator {
@@ -16,20 +17,25 @@ export interface ShareCard {
   scoreA: number;
   scoreB: number;
   winner: 'A' | 'B';
-  /** Seite, mit der die Wallet gewonnen hat (= winner) */
+  /** gehandelte Seite: der Sieger, wenn ausgezahlt wurde, sonst die Seite mit dem größten Kauf */
   side: 'A' | 'B';
   /** Einsatz = Σ Käufe (brutto, inkl. Gebühr); Verkäufe zählen in den Gewinn, nicht in den Einsatz (sonst wäre er ≤ 0 möglich) */
   investedE6: bigint;
   payoutE6: bigint;
+  soldE6: bigint;
   pnlE6: bigint;
   /** Gewinn relativ zum Einsatz in bps */
   pnlBps: number;
   entryPriceBps: number;
+  /** Ø Verkaufspreis auf der gehandelten Seite, null ohne Verkauf */
+  exitPriceBps: number | null;
   sharesE6: bigint;
   /** Wahrscheinlichkeit der Gewinnerseite über das Battle, x 0..1, p in bps; höchstens 60 Punkte */
   series: { x: number; p: number }[];
   /** x des ersten Kaufs, null wenn außerhalb des Verlaufs */
   entryX: number | null;
+  /** x des letzten Verkaufs, null ohne Verkauf oder außerhalb des Verlaufs */
+  exitX: number | null;
 }
 
 export interface ShareTrade {
@@ -63,23 +69,29 @@ export const condense = <T>(points: T[], max = SERIES_POINTS): T[] => {
 
 export const shareCardData = (battle: ShareBattle, trades: ShareTrade[], ticks: { t: number; pModel: number }[]): ShareCard | null => {
   if (battle.status !== 'resolved' || !battle.winner) return null;
-  const side = battle.winner;
   const sum = (f: (t: ShareTrade) => boolean, pick: (t: ShareTrade) => bigint) => trades.filter(f).reduce((s, t) => s + pick(t), 0n);
   const bought = sum((t) => t.kind === 'buy', (t) => t.collateralE6);
-  const sold = sum((t) => t.kind === 'sell', (t) => t.collateralE6);
+  const soldE6 = sum((t) => t.kind === 'sell', (t) => t.collateralE6);
   const payoutE6 = sum((t) => t.kind === 'claim', (t) => t.collateralE6);
-  const pnlE6 = payoutE6 + sold - bought;
-  if (payoutE6 <= 0n || pnlE6 <= 0n) return null;
-  const boughtSide = sum((t) => t.kind === 'buy' && t.side === side, (t) => t.collateralE6);
+  const pnlE6 = payoutE6 + soldE6 - bought;
+  if (pnlE6 <= 0n) return null;
+  const boughtOn = (s: 'A' | 'B') => sum((t) => t.kind === 'buy' && t.side === s, (t) => t.collateralE6);
+  const side: 'A' | 'B' = payoutE6 > 0n ? battle.winner : boughtOn('B') > boughtOn('A') ? 'B' : 'A';
+  const boughtSide = boughtOn(side);
   const sharesSide = sum((t) => t.kind === 'buy' && t.side === side, (t) => t.sharesE6);
+  if (sharesSide <= 0n) return null;
   const investedE6 = bought;
-  const entryPriceBps = sharesSide > 0n ? Number((boughtSide * 10_000n) / sharesSide) : 0;
+  const entryPriceBps = Number((boughtSide * 10_000n) / sharesSide);
+  const soldSide = sum((t) => t.kind === 'sell' && t.side === side, (t) => t.collateralE6);
+  const soldShares = sum((t) => t.kind === 'sell' && t.side === side, (t) => t.sharesE6);
+  const exitPriceBps = soldShares > 0n ? Number((soldSide * 10_000n) / soldShares) : null;
   const t0 = ticks[0]?.t ?? null;
   const t1 = ticks[ticks.length - 1]?.t ?? null;
   const span = t0 != null && t1 != null && t1 > t0 ? t1 - t0 : null;
   const series = condense(ticks).map((k) => ({ x: span ? (k.t - t0!) / span : 0, p: side === 'A' ? k.pModel : 10_000 - k.pModel }));
-  const firstBuy = trades.find((t) => t.kind === 'buy' && t.side === side)?.t ?? null;
-  const entryX = span && firstBuy != null && firstBuy >= t0! && firstBuy <= t1! ? (firstBuy - t0!) / span : null;
+  const xOf = (t: number | null) => (span && t != null && t >= t0! && t <= t1! ? (t - t0!) / span : null);
+  const entryX = xOf(trades.find((t) => t.kind === 'buy' && t.side === side)?.t ?? null);
+  const exitX = xOf(trades.filter((t) => t.kind === 'sell' && t.side === side).at(-1)?.t ?? null);
   return {
     battleId: battle.battleId,
     settledMs: battle.endMs ?? (trades[trades.length - 1]?.t ?? Date.now()),
@@ -87,16 +99,19 @@ export const shareCardData = (battle: ShareBattle, trades: ShareTrade[], ticks: 
     creatorB: battle.creatorB,
     scoreA: battle.finalScoreA,
     scoreB: battle.finalScoreB,
-    winner: side,
+    winner: battle.winner,
     side,
     investedE6,
     payoutE6,
+    soldE6,
     pnlE6,
     pnlBps: investedE6 > 0n ? Number((pnlE6 * 10_000n) / investedE6) : 0,
     entryPriceBps,
+    exitPriceBps,
     sharesE6: sharesSide,
     series,
     entryX,
+    exitX,
   };
 };
 

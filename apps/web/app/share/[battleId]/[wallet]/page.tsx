@@ -34,17 +34,17 @@ export default async function SharePage({ params }: { params: Promise<{ battleId
   const base = siteUrl();
   const url = `${base}/share/${battleId}/${wallet}`;
   const image = `${url}/opengraph-image`;
-  const winner = card.side === 'A' ? card.creatorA : card.creatorB;
+  const mine = card.side === 'A' ? card.creatorA : card.creatorB;
   return (
     <main style={{ maxWidth: 1000 }}>
       <h1 className="display display-l" style={{ marginBottom: 18 }}>
         Your win
       </h1>
       <div className="meta" style={{ marginBottom: 14 }}>
-        +{fmtE6(card.pnlE6)} tUSDC on @{winner.displayId} · <Link href={`/b/${battleId}`}>battle</Link>
+        +{fmtE6(card.pnlE6)} tUSDC on @{mine.displayId} · <Link href={`/b/${battleId}`}>battle</Link>
       </div>
       <img src={image} alt="Win card" width={1200} height={630} style={{ width: '100%', height: 'auto', display: 'block', border: '1px solid var(--line)' }} />
-      <ShareActions url={url} image={image} text={`Won +${fmtE6(card.pnlE6)} tUSDC on @${winner.displayId}'s TikTok battle (+${(card.pnlBps / 100).toFixed(0)} %)`} />
+      <ShareActions url={url} image={image} text={`Won +${fmtE6(card.pnlE6)} tUSDC on @${mine.displayId}'s TikTok battle (+${(card.pnlBps / 100).toFixed(0)} %)`} />
     </main>
   );
 }

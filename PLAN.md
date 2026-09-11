@@ -676,10 +676,20 @@ als Karte aufklappt. Einstiege: Portfolio (jede gewonnene Zeile „Share“), Ba
 gewonnen hat. Später dieselbe Karte für Creator („my battle moved 12 tUSDC, I earned 0.30“).
 
 **Daten (`lib/share-card.ts`, reine Funktion + Read).** Battle-Zeile (Creator A/B mit Avatar-URLs, Endstand, Sieger, Zeit),
-Trades der Wallet auf diesem Markt aus `trades` (Käufe, Verkäufe, Claims) ⇒ Seite, Einsatz (Σ Käufe − Σ Verkäufe),
-Auszahlung (Σ Claims), Gewinn absolut und in Prozent, mittlerer Einstiegspreis (Σ Kauf-Collateral / Σ Kauf-Anteile), und
-der Wahrscheinlichkeitsverlauf aus `ticks.p_model` (auf 60 Punkte verdichtet) mit Markierung des Einstiegs. Nur für
-abgeschlossene Märkte mit Trades der Wallet, sonst 404. Wallet-Adresse in der URL ist ohnehin öffentlich (Chain).
+Trades der Wallet auf diesem Markt aus `trades` (Käufe, Verkäufe, Claims) ⇒ Gewinn = Σ Claims + Σ Verkäufe − Σ Käufe,
+Einsatz = Σ Käufe brutto, Gewinn in Prozent, gehandelte Seite (der Sieger bei Auszahlung, sonst die Seite mit dem größten
+Kauf), mittlerer Einstiegs- und Ausstiegspreis (Collateral / Anteile), und der Wahrscheinlichkeitsverlauf aus
+`ticks.p_model` (auf 60 Punkte verdichtet) mit Markierung von Einstieg und letztem Verkauf. Nur bei positivem Gewinn auf
+einem aufgelösten Markt, sonst 404 (11.09.2026: ein Gewinn durch Verkauf vor dem Ende zählt, Chip dann „SOLD AT 83c“ statt
+„WINNER“). Avatare: TikTok liefert signierte WebP-URLs mit Ablauf nach wenigen Tagen, Satori kann kein WebP; die
+Bild-Route holt sie serverseitig, wandelt mit `sharp` nach PNG und bettet sie als Data-URL ein (`lib/share-avatar.ts`,
+3 s Timeout, abgelaufen ⇒ Buchstaben-Platzhalter). Namen (`lib/share-name.ts`, Entscheidung 11.09.2026): Satori hat nur
+unsere drei Latein-Schriften und lädt für alles andere zur Laufzeit Google-Schriften nach (bei Arabisch stürzt der Parser ab,
+Zählung: 1.385 arabische, 1.246 Schmuckbuchstaben-, 478 kyrillische Namen von 12.902). Regel: Emojis raus, NFKC-Faltung
+(𝐃𝐞𝐫 ⇒ Der); rein lateinischer Rest ⇒ Headline, sonst der Handle (per TikTok-Regel ASCII) ohne zweite Handle-Zeile.
+Mitgelieferte Schriften je Schrift wurden geprüft und verworfen (IBM Plex Sans Arabic rendert, aber Satori kennt keine
+Bidi-Umordnung, Wortfolge falsch). Die Bild-Route rendert fertig, bevor sie antwortet, und liefert bei einem Fehler das
+neutrale Ersatzbild. Wallet-Adresse in der URL ist ohnehin öffentlich (Chain).
 
 **Routen.** `app/share/[battleId]/[wallet]/page.tsx` (öffentliche Seite mit der Karte, „Copy link“, „Save image“, „Post on X“
 als Intent-Link) und `opengraph-image.tsx` daneben (Next `ImageResponse`, Node-Runtime), damit `og:image` das Bild ist.
