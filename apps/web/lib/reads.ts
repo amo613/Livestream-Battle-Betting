@@ -6,6 +6,7 @@ import { marketsByPubkeys, tradesOf, tradesOnFinalizedMarkets, vaultSnapshotsSin
 import { realizedByMarket, type RealizedMarket, type RealizedTrade } from '@cbm/domain/rules/realized';
 import { rankUsers, type RankPeriod, type RankTrade } from '@cbm/domain/rules/ranking';
 import type { LeaderboardResponse, PortfolioResponse, VaultResponse } from './api-types.ts';
+import { realizedOutcome } from './holdings.ts';
 import { readHoldings } from './positions.ts';
 import { getProgram } from './program.ts';
 
@@ -25,8 +26,9 @@ export const readPortfolio = async (_userId: string, addresses: string[]): Promi
     t: r.t,
   }));
   const marketOf = new Map(dbMarkets.map((m) => [m.pubkey, { status: m.status, winner: m.winner } as RealizedMarket]));
+  const voidReasonOf = new Map(dbMarkets.map((m) => [m.pubkey, m.voidReason]));
   const realizedMap = realizedByMarket(rows as RealizedTrade[], (m) => marketOf.get(m));
-  const realized = [...realizedMap].map(([market, pnl]) => ({ battleId: battleOf.get(market) ?? market, pnlE6: pnl.toString() }));
+  const realized = [...realizedMap].map(([market, pnl]) => ({ battleId: battleOf.get(market) ?? market, pnlE6: pnl.toString(), outcome: realizedOutcome(marketOf.get(market)?.status, pnl), voidReason: voidReasonOf.get(market) ?? null }));
   const totalRealizedE6 = [...realizedMap.values()].reduce((a, b) => a + b, 0n).toString();
   return { positions, trades, realized, totalRealizedE6 };
 };

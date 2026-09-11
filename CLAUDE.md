@@ -138,6 +138,11 @@ der minimale Code, der funktioniert.
   (`close_market`, Rent-Pfand zurück an den Keeper, DB-Nachlauf `closed_ms`; Befund 10.09.2026: 15 SOL Pfand am Tag bei
   7.500 Märkten, 99,8 % ohne Trade). Poll-Takt nach Restzeit: 2 s, 500 ms unter 60 s, 250 ms unter 20 s
   (`oracle/poll-rate.ts`), Metriken je Stufe in `/health` und Bot `/health`, Alarm ab 5 % Fehlern.
+- 11.09.2026 (PLAN.md §15): Verfall-Job `sweepExpiredCreators` im SolanaKeeper (täglich, Regel `expiredCreators` in
+  `keeper/rules.ts`); Void-UX mit einer Textquelle (`features/feed/settled.ts`: `voidReasonText`, `voidExplanation`,
+  `REFUND_NOTE`) auf Battle-Seite, Ticket und Portfolio (`realizedOutcome` in `lib/holdings.ts`); Gewinn-Karte unter
+  `/share/<battleId>/<wallet>` (Daten `lib/share-card.ts`, Bild `features/share/card-image.tsx` per `next/og`, statische TTFs
+  in `apps/web/assets/fonts`, `NEXT_PUBLIC_SITE_URL`). X als Marktquelle geprüft und verworfen (§15.4).
 
 ## Tests sind Pflicht, nicht Kür
 - Jede Formel und jede Regel in `packages/domain` hat einen Test mit handgerechneten Erwartungswerten

@@ -79,7 +79,8 @@ export interface PortfolioResponse {
   positions: PortfolioPosition[];
   trades: TradeRecord[];
   /** realisiert je Battle (Verkäufe + Claims − Käufe), nur abgeschlossene Märkte ohne ausstehende Auszahlung */
-  realized: { battleId: string; pnlE6: string }[];
+  /** outcome = Rendite über alle Seiten (profit/loss), void = Erstattung */
+  realized: { battleId: string; pnlE6: string; outcome: 'profit' | 'loss' | 'void'; voidReason: string | null }[];
   totalRealizedE6: string;
 }
 

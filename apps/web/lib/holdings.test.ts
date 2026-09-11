@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { AUTO_PAYOUT_GRACE_MS, heldSidesOf, payoutState, positionRows } from './holdings.ts';
+import { AUTO_PAYOUT_GRACE_MS, heldSidesOf, payoutState, positionRows, realizedOutcome } from './holdings.ts';
 
 const market = (status: number, winner = 0) => ({ battleId: '42', status, winner });
 const pos = (sharesA: bigint, sharesB: bigint, costBasisA: bigint, costBasisB: bigint) => ({ sharesA, sharesB, costBasisA, costBasisB });
@@ -54,5 +54,12 @@ describe('heldSidesOf', () => {
     ]);
     expect(heldSidesOf(positionRows(pos(1n, 0n, 1n, 0n), market(2, 1)))).toEqual([]);
     expect(heldSidesOf([])).toEqual([]);
+  });
+  it("realizedOutcome: void ist Erstattung, sonst Gewinn/Verlust nach Vorzeichen", () => {
+    expect(realizedOutcome('void', 0n)).toBe('void');
+    expect(realizedOutcome('void', 5n)).toBe('void');
+    expect(realizedOutcome('resolved', 5n)).toBe('profit');
+    expect(realizedOutcome('resolved', 0n)).toBe('loss');
+    expect(realizedOutcome('resolved', -5n)).toBe('loss');
   });
 });

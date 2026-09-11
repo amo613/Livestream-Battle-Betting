@@ -4,7 +4,7 @@ import { getAssociatedTokenAddressSync } from '@solana/spl-token';
 import { ComputeBudgetProgram, Keypair, PublicKey, Transaction, type Connection } from '@solana/web3.js';
 import { sendAndConfirmByPolling } from '../solana/confirm.ts';
 import { isRateLimited } from '../solana/rpc.ts';
-import { claimIx, closeMarketIx, creditCreatorsIx, marketPda, openMarketIx, postTickIx, resolveIx, setCreatorOwnerIx, setHaltIx, voidMarketIx, type BattleProgram, type OpenMarketArgs, type TickArgs } from './client.ts';
+import { claimIx, closeMarketIx, creditCreatorsIx, marketPda, sweepCreatorIx, treasuryAtaOf, openMarketIx, postTickIx, resolveIx, setCreatorOwnerIx, setHaltIx, voidMarketIx, type BattleProgram, type OpenMarketArgs, type TickArgs } from './client.ts';
 import { fetchPositions, type PositionView } from './reader.ts';
 
 export interface KeeperOps {
@@ -21,6 +21,8 @@ export interface KeeperOps {
   setCreatorOwner(tiktokUserId: bigint, owner: PublicKey): Promise<string>;
   /** Markt-Konten schließen (PLAN §14.7), bis zu CLOSE_BATCH je Transaktion; Signaturen. Eine nicht schließbare Adresse lässt die ganze Tx scheitern, dann einzeln. */
   closeMarkets(battleIds: bigint[]): Promise<{ closed: bigint[]; failed: { battleId: bigint; error: string }[]; signatures: string[] }>;
+  /** Verfallene Creator-Guthaben an die Treasury (PLAN §15.1), Bündel wie closeMarkets; 429 wirft. */
+  sweepCreators(tiktokUserIds: bigint[]): Promise<{ swept: bigint[]; failed: { tiktokUserId: bigint; error: string }[]; signatures: string[] }>;
 }
 
 export const CLOSE_BATCH = 20;
@@ -64,6 +66,32 @@ export const createKeeperOps = (connection: Connection, program: BattleProgram, 
         }
       }
       return { closed, failed, signatures };
+    },
+    sweepCreators: async (ids) => {
+      const swept: bigint[] = [];
+      const failed: { tiktokUserId: bigint; error: string }[] = [];
+      const signatures: string[] = [];
+      const treasury = treasuryAtaOf(usdcMint);
+      const one = async (id: bigint) => {
+        try {
+          signatures.push(await send([await sweepCreatorIx(program, keeper.publicKey, id, treasury)]));
+          swept.push(id);
+        } catch (err) {
+          if (isRateLimited(err)) throw err;
+          failed.push({ tiktokUserId: id, error: err instanceof Error ? (err.message.split('\n')[0] ?? '') : String(err) });
+        }
+      };
+      for (let i = 0; i < ids.length; i += CLOSE_BATCH) {
+        const slice = ids.slice(i, i + CLOSE_BATCH);
+        try {
+          signatures.push(await send(await Promise.all(slice.map((id) => sweepCreatorIx(program, keeper.publicKey, id, treasury)))));
+          swept.push(...slice);
+        } catch (err) {
+          if (isRateLimited(err)) throw err;
+          for (const id of slice) await one(id);
+        }
+      }
+      return { swept, failed, signatures };
     },
     creditCreators: async (battleId, creatorA, creatorB) => send([await creditCreatorsIx(program, keeper.publicKey, battleId, creatorA, creatorB, usdcMint)]),
     setCreatorOwner: async (tiktokUserId, owner) => send([await setCreatorOwnerIx(program, keeper.publicKey, tiktokUserId, owner, usdcMint)]),

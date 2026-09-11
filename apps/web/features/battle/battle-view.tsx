@@ -13,6 +13,7 @@ import { Ticket, type OwnTrade } from '../trade/ticket.tsx';
 import { Charts } from './charts.tsx';
 import { Duel } from './duel.tsx';
 import { EventLog } from './event-log.tsx';
+import { VoidNotice, WinShare } from './void-notice.tsx';
 import { Streams } from './streams.tsx';
 import styles from './battle.module.css';
 
@@ -25,7 +26,7 @@ const useNow = (ms: number) => {
   return now;
 };
 
-export function BattleView({ battleId, viewerAddress, initialHoldings }: { battleId: string; viewerAddress: string | null; initialHoldings: PortfolioPosition[] }) {
+export function BattleView({ battleId, viewerAddress, initialHoldings, canShare = false }: { battleId: string; viewerAddress: string | null; initialHoldings: PortfolioPosition[]; canShare?: boolean }) {
   const live = useLiveBattle(battleId);
   const isDemo = battleId === DEMO_BATTLE_ID;
   // Fixture erst nach dem Mount (Date.now() im Server-Render würde nicht zum Client passen).
@@ -84,6 +85,8 @@ export function BattleView({ battleId, viewerAddress, initialHoldings }: { battl
           </div>
         )}
         <Duel battle={battle} market={market} tauS={tauS} />
+        <VoidNotice battle={battle} holdings={holdings} viewerAddress={viewerAddress} />
+        <WinShare battle={battle} holdings={holdings} viewerAddress={viewerAddress} canShare={canShare} />
         <Streams battle={battle} />
         <Charts battle={battle} market={market} history={history} trades={trades} />
         <EventLog battle={battle} market={market} history={history} trades={trades} />

@@ -634,5 +634,119 @@ Programm prüfte nur `tau_s ≤ duration_s`;
 in der DB wurde nie ein Markt nach dem Battle-Ende geöffnet, 0 von 23.649 mit bekanntem Timing). LiteSVM-Test: Öffnen für ein
 laut Uhr beendetes Battle ⇒ `BattleOver`.
 
-## 15. Quellen (Details in den Recherche-Notizen vom 2026-09-03/04)
+## 15. Nächste Schritte nach der Creator-Beteiligung (beschlossen 11.09.2026)
+
+Reihenfolge: 15.1 Verfall-Job, 15.2 Void-UX, 15.3 Gewinn-Karte. Danach die Punkte unter 15.5 besprechen.
+
+### 15.1 Verfall-Job für Creator-Guthaben (`sweep_creator`)
+
+**Regel.** Einmal am Tag (03:00 UTC, Ruhezeit) und 5 min nach dem Engine-Start: alle `Creator`-Accounts lesen
+(`getProgramAccounts` mit Discriminator, nur Creator mit Trades oder Verifikation, Hunderte), dazu die Kontostände ihrer
+Token-Konten (`getMultipleAccounts` in 100er-Blöcken). Fällig ist, wer Guthaben > 0 hat und dessen letzte Gutschrift
+mindestens 180 Tage zurückliegt (`CREATOR_EXPIRY_S`), verifiziert oder nicht (Entscheidung 09.09.). `sweep_creator` in
+Bündeln von 20 je Transaktion über die Keeper-Lanes (429 ⇒ nächster Key). Der Rest geht an die Treasury.
+
+**Umsetzung.** Reine Regel `expiredCreators(accounts, nowS)` in `keeper/rules.ts` (getestet: genau 180 Tage, 179 Tage,
+Guthaben 0, nie gutgeschrieben). Reader `fetchCreatorAccounts` + `fetchCreatorBalances`; Keeper-Ops `sweepCreators(ids)`
+nach dem Muster von `closeMarkets` (Bündel, Einzelversuch bei Fehler, 429 wirft); SolanaKeeper-Timer wie `snapshotVault`;
+Ingest liest `CreatorSwept` (schon vorhanden). Metrik `creators_swept`, Log-Zeile, Fehler im Bot-Alarm `keeper_errors`.
+Test: Regel-Test, LiteSVM deckt die Instruction schon ab, Smoke bleibt (180 Tage sind auf Devnet nicht simulierbar).
+
+### 15.2 Void-UX
+
+**Befund.** Rund 5 % der Märkte enden ohne Sieger: Room offline, Datenlücke, spät erkanntes Nicht-1v1, Resolve nicht
+durchzubringen. Die Erstattung zur Kostenbasis läuft automatisch, sichtbar ist heute nur „Void“ im Duell-Panel, eine Zeile
+im Ereignis-Log und „Refunded · data gap“ im Settled-Block und Portfolio. Was fehlt, ist die Erklärung im Moment des Voids.
+
+**Umsetzung (nur Web).**
+- Eine Quelle für die Texte: `VOID_TEXT` aus `features/feed/settled.ts` wird um eine Erklärung je Grund ergänzt
+  (`voidExplanation(reason)`: was passiert ist, was mit dem Einsatz passiert) und von allen Stellen genutzt.
+- Battle-Seite: bei `status === 'void'` ein Block unter dem Duell: „This market was refunded“, Grund, ein Satz Erklärung,
+  und wenn der Betrachter Anteile hatte: „Your stake of X tUSDC is back in your wallet“ (aus dem Chain-Bestand: Void-Position
+  ⇒ Kostenbasis; nach dem Crank leer ⇒ „refunded automatically“). Duell-Panel zeigt „Refunded · Grund“ statt nur „Void“, das
+  Ticket „Refunded“ statt „Trading paused“ mit demselben Grund im Hinweis.
+- Portfolio: realisierte Zeilen bekommen `outcome` (won | lost | void) und zeigen bei Void „refunded“ statt „±0.00“.
+- „Why do markets get refunded?“ als aufklappbarer Text mit den vier Gründen, auf der Battle-Seite und im Portfolio.
+- Tests: `voidExplanation` und `settledLabel` für alle Gründe, `outcome`-Regel im Portfolio-Read.
+
+### 15.3 Gewinn-Karte zum Teilen
+
+**Was.** Nach einer Auszahlung ein Bild (1200 × 630) plus Seite, das ein Nutzer auf X, Telegram, WhatsApp teilt und das dort
+als Karte aufklappt. Einstiege: Portfolio (jede gewonnene Zeile „Share“), Battle-Seite nach dem Resolve, wenn der Betrachter
+gewonnen hat. Später dieselbe Karte für Creator („my battle moved 12 tUSDC, I earned 0.30“).
+
+**Daten (`lib/share-card.ts`, reine Funktion + Read).** Battle-Zeile (Creator A/B mit Avatar-URLs, Endstand, Sieger, Zeit),
+Trades der Wallet auf diesem Markt aus `trades` (Käufe, Verkäufe, Claims) ⇒ Seite, Einsatz (Σ Käufe − Σ Verkäufe),
+Auszahlung (Σ Claims), Gewinn absolut und in Prozent, mittlerer Einstiegspreis (Σ Kauf-Collateral / Σ Kauf-Anteile), und
+der Wahrscheinlichkeitsverlauf aus `ticks.p_model` (auf 60 Punkte verdichtet) mit Markierung des Einstiegs. Nur für
+abgeschlossene Märkte mit Trades der Wallet, sonst 404. Wallet-Adresse in der URL ist ohnehin öffentlich (Chain).
+
+**Routen.** `app/share/[battleId]/[wallet]/page.tsx` (öffentliche Seite mit der Karte, „Copy link“, „Save image“, „Post on X“
+als Intent-Link) und `opengraph-image.tsx` daneben (Next `ImageResponse`, Node-Runtime), damit `og:image` das Bild ist.
+Schriften: Satori kann keine variablen Achsen, deshalb statische TTFs in `apps/web/assets/fonts` (Archivo Narrow 700 als
+Ersatz für Archivo wdth 62, Archivo 900, Martian Mono 400/700), per `fs` gelesen, kein Laufzeit-Download.
+
+**Gestaltung (Design-Tokens aus `tokens.css`, kein zweites Farbsystem).** Grund `#0a0a09`, Hairlines `#221f1c`, Text
+`#f2f0ec`, Seiten Koralle `#ff5c3a` und Cyan `#35e6e1`, Akzent Säuregelb `#d6ff3f` nur für den Gewinn-Tag, Grün `#7ce38b`
+für P&L. Aufbau: oben links Wortmarke „BATTLE MARKETS“ (Archivo, Versalien, schmal), oben rechts Datum und „SETTLED“ in
+Martian Mono; Mitte die beiden Avatare mit Ring in Seitenfarbe, Namen als Display-Headline, Endstand als Mono-Zahl, Sieger
+mit gelbem Chip; unten links die große Zahl „+32.40 tUSDC“ in Grün mit „+184 %“ und „bought A at 34 c, paid out 1.00“;
+unten rechts der Wahrscheinlichkeitsverlauf als Linie in Seitenfarbe mit Punkt am Einstieg; Fußzeile mit der Battle-URL.
+Abgeschrägte Ecken wie in der App (Polygon-Clip), keine Radien, keine Schatten. Verlierer-Karten gibt es nicht.
+
+**Tests.** `shareCardData` mit Handrechnung (Kauf 25 zu 34 c ⇒ 73,5 Anteile, Claim 73,5 ⇒ Gewinn +48,5, +194 %),
+Verkauf mindert den Einsatz, Void ⇒ keine Karte, Verdichtung des Verlaufs auf 60 Punkte. Bild-Route über den Build
+(kompiliert) und einen manuellen Aufruf auf Devnet.
+
+### 15.4 X als Marktquelle: Rechercheergebnis (11.09.2026, über 30 Quellen, Details im Recherche-Protokoll)
+
+- **API-Preise.** Pay-per-use ist seit 06.02.2026 Standard, Free und Basic sind weg, Pro seit 14.08.2026 auslaufend. Post lesen
+  0,005 $ je Post (Zähler Views/Likes/Reposts inklusive), Spaces 0,005 $, User 0,010 $; Deckel 3 Mio. Post-Reads je Monat.
+  Rate-Limits je 15 min: GET /2/tweets 3.500 je App (bis 100 IDs je Call), Spaces 300. Ob wiederholte Reads desselben Posts
+  am selben Tag erneut kosten, ist nicht belegbar; das entscheidet über Polling-Kosten.
+- **Ohne Login.** Syndication (`cdn.syndication.twimg.com`) liefert Likes/Replies/Reposts, aber KEINE Views, und fällt zeitweise
+  aus. Guest-Token-GraphQL liefert alles, sperrt Rechenzentrums-IPs nach ein bis zwei Anfragen, braucht Residential-Proxys und
+  bricht alle 2 bis 4 Wochen. Drittanbieter (twitterapi.io 0,15 $ je 1.000 Tweets, socialdata.tools 0,20 $, Apify 0,15 bis
+  0,40 $) sind selbst Scraper mit Gegenpartei-Risiko.
+- **Recht.** X-ToS verbieten Scraping, seit 11/2024 mit 15.000 $ je Verstoß ab 1 Mio. Posts in 24 h. X v. Bright Data: 2024
+  teilweise abgewiesen, Umgehung technischer Sperren blieb angreifbar, 06/2025 Vergleich ohne Urteil. Deutschland: BGH
+  I ZR 224/12 erlaubt Scraping öffentlicher Daten, aber nicht das Aushebeln von Sperren; BGH VI ZR 10/24 wertet schon den
+  Kontrollverlust über Daten als DSGVO-Schaden. Legal und stabil bleibt nur die offizielle API.
+- **Manipulation.** SMM-Panels 09/2026 je 1.000: Views 0,02 $, Likes 0,15 $, Reposts 0,50 $, Space-Zuhörer 0,30 bis 5 $
+  (Lieferung in Stunden), Replies 8 $. Eine Million Views kosten 20 $ und kommen in Minuten. Die einzigen X-Metriken mit
+  echtem Geld dahinter (Tips, Subscriptions) sind nicht öffentlich lesbar. Zum Vergleich: der TikTok-Battle-Score ist
+  ausgegebenes Geld, Manipulation zahlt an TikTok und den Creator.
+- **Bestehende Produkte.** Polymarket (Musk-Tweet-Zahl, wöchentlich, Millionenvolumen), Polymarket × Kaito „Attention Markets“
+  (seit 02/2026, Laufzeit Tage bis Wochen, Manipulation laut Presse „bereits ein Problem“, X hat Kaitos Vorgänger die Daten
+  entzogen), Kalshi MrBeast-Märkte (Insider-Fall 02/2026 mit Strafe). Kein Produkt mit Auflösung in Minuten auf X-Engagement
+  ist belegbar; alle sind wegen der Panels auf lange Laufzeiten ausgewichen.
+- **Tragfähig, falls überhaupt.** (1) Post-Anzahl eines Accounts im Zeitfenster (offizielle API, rund 0,05 $ je Markt und
+  Stunde, nur der Account selbst kann manipulieren, aber nur für sehr aktive Accounts und eher Stunden als Minuten).
+  (2) Zuhörer-Spitze eines Spaces (offizielle API, 3,60 $ je Markt und Stunde bei 5-s-Polling, Manipulation langsam, ob die
+  Spaces-Endpunkte praktisch laufen, ist ungeprüft). (3) Duell zweier Posts nach Reposts statt Views (3,60 $ je Markt und
+  Stunde, Manipulation trotzdem unter 10 $ je 10.000 Reposts).
+- **Entscheidung (Empfehlung).** X nicht als zweite Plattform. Der Kern „Score = ausgegebenes Geld“ trägt bei X nicht, die
+  kostenlose Datenquelle fehlt, und der Markt ist dort schon auf Wochenlaufzeiten ausgewichen. Höchstens ein Experiment mit
+  Post-Anzahl-Märkten über die offizielle API, nach dem rechtlichen Gate. Bessere Kandidaten für eine zweite Kategorie bleiben
+  Plattformen mit Geld-Scores (Bigo Live PK, Kick-Battles), wie in §12.7 vorgesehen.
+
+### 15.5 Im Hinterkopf, noch nicht entschieden
+
+- **Deckel der Märkte.** Ticks kosten keine Chain-Aufrufe mehr; die Grenze ist jetzt das TikTok-Polling der Railway-IP
+  (rund 1 Anfrage/s je Room, Schlussphase mehr) und das Helius-Kontingent. Schrittweise 28 → 40 → 60 mit Blick auf die
+  Oracle-Fehlerquote; vorher Helius-Credits im Dashboard prüfen.
+- **Team-Battles und 1-gegen-N.** Erst tracken und im Feed zeigen (ohne Markt), Daten für rund 10.000 Battles sammeln, dann
+  Modell und Markt mit N Seiten (Phase-2-Kurve, Programm-Upgrade). Kombis erst danach.
+- **Favoriten.** Der Feed-Abgleich reicht nicht, weil er nur die Rooms im Feed sieht. Offen: wie man beliebige Creator
+  ohne Dauer-Polling erkennt (Kandidaten: seltener Poll nur für Favoriten aktiver Nutzer, TikTok-Follow-Signale, Nutzer
+  meldet „live“ selbst).
+- **Creator-Takedown.** Für DSGVO nötig, aber klein: `creators.hidden`, Seite 404, raus aus Suche und Rangliste, keine neuen
+  Märkte für den Creator (der Keeper prüft die Sperrliste beim Öffnen aus dem Speicher, kein Aufruf), Guthaben bleibt
+  abholbar. Auslöser: Formular auf der Creator-Seite oder Schalter für verifizierte Creator auf /account.
+- **Creator-Rangliste in der Navigation.** `/creators` existiert (Elo, Siege, Battles), ist aber nicht verlinkt. Vorschlag:
+  in `/leaderboard` zusammenführen mit Umschalter „Traders | Creators“, plus Woche/Gesamt und das Badge.
+- **Regionen.** Nicht nach Uhrzeit filtern (TikTok läuft rund um die Uhr); ein Regionsfilter im Feed lohnt erst mit mehr
+  Battles.
+
+## 16. Quellen (Details in den Recherche-Notizen vom 2026-09-03/04)
 Paradigm pm-AMM (2024) und Moallemi et al. (arXiv 2607.17428, 2026); Stern (JASA 1994); Azuro-vAMM- und Cash-out-Doku; Betfair In-Play-Verzögerung; Solana-Fees/Compute-Doku; Anchor-1.0-Notizen; Phantom-Connect-Doku; Kora (Solana Foundation); Helius Commitment Levels; GGL zu Polymarket (2025); Taylor Wessing (2026); Liveline-Repo; Design-Referenzen (Linear, Vercel Geist, Stripe, Polymarket, Kalshi, Hyperliquid, Robinhood, Twitch „Beyond Purple“, Flashscore, Sofascore); KI-Slop-Merkmale (Developers Digest 2026-04, Solo Design 2026-06, 925 Studios 2026-03).

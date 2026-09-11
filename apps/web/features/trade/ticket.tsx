@@ -13,6 +13,7 @@ import type { PortfolioPosition } from '../../lib/api-types.ts';
 import { heldSidesOf } from '../../lib/holdings.ts';
 import { QuoteChangedError, runTx, type ExecuteStep } from './execute.ts';
 import { minOut, previewBuy, previewSell } from './quote.ts';
+import { REFUND_NOTE, voidReasonText } from '../feed/settled.ts';
 import styles from './ticket.module.css';
 
 export interface OwnTrade {
@@ -139,8 +140,10 @@ export function Ticket({
     ? STEP_LABEL[phase.step as ExecuteStep]
     : !market
       ? 'No market'
-      : !tradable
-        ? 'Trading paused'
+      : battle.status === 'void'
+        ? 'Refunded'
+        : !tradable
+          ? 'Trading paused'
         : preview && !preview.ok
           ? preview.reason === 'trade_too_large'
             ? 'Too large for the pool'
@@ -211,9 +214,11 @@ export function Ticket({
           </button>
         )}
         <div className={styles.hint}>
-          {market
-            ? `Priced with the latest signed oracle tick (now #${market.tickId}, every 2 s) and the live pool when your trade is sent. If that ends up more than ${Number(TOLERANCE_BPS) / 100} % worse than this preview, you confirm the new price first.`
-            : 'Markets open automatically once a 1v1 battle is running with enough time left.'}
+          {battle.status === 'void'
+            ? `This market was refunded (${voidReasonText(battle.voidReason)}). ${REFUND_NOTE}`
+            : market
+              ? `Priced with the latest signed oracle tick (now #${market.tickId}, every 2 s) and the live pool when your trade is sent. If that ends up more than ${Number(TOLERANCE_BPS) / 100} % worse than this preview, you confirm the new price first.`
+              : 'Markets open automatically once a 1v1 battle is running with enough time left.'}
         </div>
         <div className={styles.status} aria-live="polite">
           {phase.step === 'error' && <span className="neg">{phase.message}</span>}

@@ -3,6 +3,7 @@
 // Nur serverseitig importieren; Client-Komponenten nehmen `constants.ts`.
 import * as anchorModule from '@anchor-lang/core';
 import type { Program as ProgramType } from '@anchor-lang/core';
+import { getAssociatedTokenAddressSync } from '@solana/spl-token';
 import { Keypair, PublicKey, SYSVAR_INSTRUCTIONS_PUBKEY, SystemProgram, type Connection, type TransactionInstruction } from '@solana/web3.js';
 import type { SignedTickFields } from './signed-tick.ts';
 import { BATTLE_IDL } from './constants.ts';
@@ -368,6 +369,9 @@ export const updateConfigIx = (program: BattleProgram, admin: PublicKey, u: Conf
     .updateConfig(null, null, u.paused ?? null, u.feeBaseBps ?? null, u.feeRampBps ?? null, null, u.protocolFeeShareBps ?? null, u.creatorFeeShareBps ?? null)
     .accountsStrict({ admin, config: configPda() })
     .instruction();
+
+/** Treasury = ATA der Config-PDA (nie eine Nutzer-Wallet). */
+export const treasuryAtaOf = (usdcMint: PublicKey) => getAssociatedTokenAddressSync(usdcMint, configPda(), true);
 
 /** Markt-Konto schließen (PLAN §14.7), Pfand an den Keeper. */
 export const closeMarketIx = (program: BattleProgram, keeper: PublicKey, battleId: bigint) =>

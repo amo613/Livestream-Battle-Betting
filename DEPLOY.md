@@ -187,7 +187,8 @@ Variablen (per `railway variable set --service <dienst>` aus `.env.local` gesetz
 - Web: `DATABASE_URL`, `SOLANA_DEVNET_RPC_URL_4` (nur Nutzer-Transaktionen), `NEXT_PUBLIC_SOLANA_DEVNET_RPC_URL`,
   `NEXT_PUBLIC_CLUSTER`, `SOLANA_PAYER_SECRET_KEY`/`_PUBKEY` (Faucet), `TEST_USDC_MINT`, `NEXT_PUBLIC_PRIVY_APP_ID`,
   `NEXT_PUBLIC_PRIVY_CLIENT_ID`, `PRIVY_APP_SECRET`, `ARCJET_KEY`, `ARCJET_ENV=production`,
-  `NEXT_PUBLIC_WS_URL=wss://cbmengine-production.up.railway.app`, `ENGINE_URL=https://cbmengine-production.up.railway.app`
+  `NEXT_PUBLIC_WS_URL=wss://cbmengine-production.up.railway.app`, `NEXT_PUBLIC_SITE_URL=https://cbmweb-production.up.railway.app`
+  (Open-Graph-Bilder und Teilen-Links der Gewinn-Karte, PLAN.md §15.3; Default ist dieselbe Domain), `ENGINE_URL=https://cbmengine-production.up.railway.app`
   (signierte Ticks für Trades, PLAN.md §13; ohne die Variable gilt `http://localhost:3210` und jeder Trade scheitert),
   `RAILWAY_DOCKERFILE_PATH`.
   `NEXT_PUBLIC_*` und `DATABASE_URL` werden beim Build ins Image gebacken (ARGs im Dockerfile); nach einer Änderung

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { CRANK_GRACE_MS, CRANK_MAX_FAILURES, STALE_GRACE_MS, acrossLanes, capReached, countRpc, isDueForCrank, isRateLimited, isStaleOpen, planCrank, planSweep, rpcMethodOf, rpcStatsText, type MarketClock, type RpcStats } from "./rules.ts";
+import { CREATOR_EXPIRY_S } from "@cbm/domain/program/constants";
+import { CRANK_GRACE_MS, CRANK_MAX_FAILURES, STALE_GRACE_MS, acrossLanes, expiredCreators, capReached, countRpc, isDueForCrank, isRateLimited, isStaleOpen, planCrank, planSweep, rpcMethodOf, rpcStatsText, type MarketClock, type RpcStats } from "./rules.ts";
 
 const NOW = 1_800_000_000_000;
 const m = (over: Partial<MarketClock>): MarketClock => ({ battleId: 1n, status: 0, startMs: NOW - 301_000, durationS: 301, finalizedTs: 0, ...over });
@@ -96,5 +97,13 @@ describe("keeper rules", () => {
     expect(stats.key1!.sendTransaction).toEqual({ calls: 2, status429: 1, errors: 0 });
     expect(rpcStatsText(stats)).toBe("key1: 3 calls, 1 × 429\n  sendTransaction: 2 (429: 1)\n  getProgramAccounts: 1 (err: 1)\nkey2: 1 calls, 0 × 429\n  sendTransaction: 1");
     expect(rpcStatsText({})).toBe("no RPC calls yet");
+  });
+  it("Verfall: 180 Tage nach der letzten Gutschrift bei Guthaben > 0; 179 Tage, Guthaben 0 oder nie gutgeschrieben verfallen nicht", () => {
+    const now = 1_800_000_000;
+    const c = (id: bigint, lastAccrualTs: number) => ({ tiktokUserId: id, lastAccrualTs });
+    const creators = [c(1n, now - CREATOR_EXPIRY_S), c(2n, now - CREATOR_EXPIRY_S + 1), c(3n, now - CREATOR_EXPIRY_S - 86_400), c(4n, 0), c(5n, now - 2 * CREATOR_EXPIRY_S)];
+    const balances = new Map<bigint, bigint>([[1n, 10n], [2n, 10n], [3n, 0n], [4n, 10n], [5n, 1n]]);
+    expect(expiredCreators(creators, balances, now).map((x) => x.tiktokUserId)).toEqual([1n, 5n]);
+    expect(expiredCreators(creators, new Map(), now)).toEqual([]); // ohne Kontostände nichts
   });
 });

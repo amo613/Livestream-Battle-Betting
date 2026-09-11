@@ -7,12 +7,13 @@ import { Connection, PublicKey } from "@solana/web3.js";
 import { env, solanaDevnetRpcUrls } from "@cbm/domain/env";
 import { VOID_REASON_CODE, WINNER, createBattleProgram, marketPda } from "@cbm/domain/program/client";
 import { createKeeperOps, type KeeperOps } from "@cbm/domain/program/keeper-ops";
-import { fetchMarketsByIds, fetchMarketsByPubkeys, fetchOpenMarkets, fetchPositions, fetchVault, type PositionView } from "@cbm/domain/program/reader";
+import { fetchCreatorAccounts, fetchCreatorBalances, fetchMarketsByIds, fetchMarketsByPubkeys, fetchOpenMarkets, fetchPositions, fetchVault, type PositionView } from "@cbm/domain/program/reader";
 import { MARKET_STATUS } from "@cbm/domain/program/constants";
 import { loadPayer } from "@cbm/domain/solana/payer";
 import { navPerShareE6 } from "@cbm/domain/vault/math";
 import { tauS } from "@cbm/domain/rules/market";
 import { CRANK_MAX_FAILURES, acrossLanes, capReached, countRpc, isRateLimited, planCrank, planSweep, rpcMethodOf, rpcStatsText, type RpcStats } from "./rules.ts";
+import { msUntilUtcHour, runCreatorSweep } from "./creator-sweep.ts";
 import type { BattleSummary, VoidReason } from "@cbm/domain/types";
 import { recordTradesFromChain } from "@cbm/db/ingest";
 import { insertVaultSnapshot } from "@cbm/db/queries/engine";
@@ -25,6 +26,9 @@ const SEND_MIN_GAP_MS = Number(process.env.KEEPER_SEND_GAP_MS || 500);
 /** Deckel gleichzeitig offener On-Chain-Märkte (Vault-Auslastung, Tracking-Deckel). */
 const MAX_OPEN_MARKETS = env.KEEPER_MAX_OPEN;
 const SNAPSHOT_MS = 5 * 60_000;
+/** Verfall-Job (PLAN §15.1): erster Lauf 5 min nach dem Start, danach täglich um 03:00 UTC (Ruhezeit). */
+const SWEEP_CREATORS_FIRST_MS = 5 * 60_000;
+const SWEEP_CREATORS_HOUR_UTC = 3;
 /** resolve/void sind Geld: bei 429, Blockhash-Ablauf oder Timeout mehrfach versuchen (Lehre 04.09.2026: 26 von 157
  *  Resolves scheiterten einmalig, die Märkte blieben offen und banden je 400 tUSDC). */
 const SETTLE_ATTEMPTS = 3;
@@ -109,6 +113,8 @@ export class SolanaKeeper implements Keeper {
   private cranking = false;
   private readonly snapshotTimer: NodeJS.Timeout;
   private staleTimer: NodeJS.Timeout | null = null;
+  private creatorSweepTimer: NodeJS.Timeout | null = null;
+  private sweepingCreators = false;
   private sweeping = false;
   /** openMarket wartet, bis das Aufräumen verwaister Märkte durch ist (sonst füllt sich der Vault-Deckel). */
   private readonly ready: Promise<void>;
@@ -117,6 +123,16 @@ export class SolanaKeeper implements Keeper {
     if (!env.TEST_USDC_MINT) throw new Error("TEST_USDC_MINT fehlt");
     console.log(`[keeper] solana · ${this.payer.publicKey.toBase58()} · ${this.lanes.length} RPC-Keys (Key 1, bei 429 weiter) · concurrency ${SEND_CONCURRENCY}/Key · gap ${SEND_MIN_GAP_MS} ms · max open ${MAX_OPEN_MARKETS}`);
     this.snapshotTimer = setInterval(() => void this.snapshotVault(), SNAPSHOT_MS);
+    this.creatorSweepTimer = setTimeout(() => {
+      void this.sweepExpiredCreators();
+      const daily = () => {
+        this.creatorSweepTimer = setTimeout(() => {
+          void this.sweepExpiredCreators();
+          daily();
+        }, msUntilUtcHour(Date.now(), SWEEP_CREATORS_HOUR_UTC));
+      };
+      daily();
+    }, SWEEP_CREATORS_FIRST_MS);
     this.ready = this.voidStaleMarkets().then(() => {
       this.staleTimer = setInterval(() => void this.voidStaleMarkets().then(() => this.crankUnclaimed()), STALE_SWEEP_MS);
       return this.snapshotVault();
@@ -198,6 +214,33 @@ export class SolanaKeeper implements Keeper {
   stop() {
     clearInterval(this.snapshotTimer);
     if (this.staleTimer) clearInterval(this.staleTimer);
+    if (this.creatorSweepTimer) clearTimeout(this.creatorSweepTimer);
+  }
+
+  /** Verfall-Job (PLAN §15.1): alle Creator-Konten lesen, fällige per sweep_creator an die Treasury. Regel in rules.ts. */
+  async sweepExpiredCreators(): Promise<{ checked: number; swept: number; failed: number }> {
+    if (this.sweepingCreators) return { checked: 0, swept: 0, failed: 0 };
+    this.sweepingCreators = true;
+    try {
+      const r = await runCreatorSweep({
+        fetchAccounts: () => fetchCreatorAccounts(this.connection, this.program),
+        fetchBalances: (ids) => fetchCreatorBalances(this.connection, ids),
+        sweep: (ids) => this.send((ops) => ops.sweepCreators(ids)),
+        nowS: () => Math.floor(Date.now() / 1000),
+      });
+      metrics.inc("creators_swept", r.swept.length);
+      if (r.failed.length) metrics.inc("keeper_errors", r.failed.length);
+      console.log(`[keeper] creator sweep: ${r.checked} Konten geprüft, ${r.due.length} fällig, ${r.swept.length} verfallen an die Treasury, ${r.failed.length} gescheitert`);
+      for (const f of r.failed) console.warn(`[keeper] sweep ${f.tiktokUserId}: ${f.error}`);
+      for (const sig of r.signatures) await recordTradesFromChain(this.connection, sig).catch((e) => console.warn(`[keeper] sweep events nicht gespeichert ${sig.slice(0, 12)}…: ${firstLine(e)}`));
+      return { checked: r.checked, swept: r.swept.length, failed: r.failed.length };
+    } catch (e) {
+      metrics.inc("keeper_errors");
+      console.error(`[keeper] creator sweep: ${firstLine(e)}`);
+      return { checked: 0, swept: 0, failed: 1 };
+    } finally {
+      this.sweepingCreators = false;
+    }
   }
 
   /** Ein Send: Key 1, bei 429 der nächste Key (Pause für den gedrosselten); andere Fehler gehen sofort nach oben. */

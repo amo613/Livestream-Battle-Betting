@@ -282,3 +282,29 @@ export const fetchCreator = async (connection: Connection, program: BattleProgra
     available: BigInt(vault?.value.amount ?? '0'),
   };
 };
+
+/** Alle Creator-Accounts (nur Creator mit Trades oder Verifikation, Hunderte; Verfall-Job, PLAN §15.1). */
+export const fetchCreatorAccounts = async (connection: Connection, program: BattleProgram): Promise<Omit<CreatorView, 'available'>[]> => {
+  const accounts = await connection.getProgramAccounts(BATTLE_PROGRAM_ID, {
+    filters: [{ memcmp: { offset: 0, bytes: disc('creator').toString('base64'), encoding: 'base64' as const } }],
+  });
+  return accounts.map((a) => {
+    const c = program.coder.accounts.decode('creator', a.account.data);
+    const owner = (c.owner as PublicKey).toBase58();
+    return { tiktokUserId: big(c.tiktokUserId), owner: owner === PublicKey.default.toBase58() ? null : owner, accrued: big(c.accrued), claimed: big(c.claimed), swept: big(c.swept), lastAccrualTs: Number(c.lastAccrualTs) };
+  });
+};
+
+/** Kontostände der Creator-Token-Konten in 100er-Blöcken (SPL-Layout: amount = u64 LE ab Byte 64). */
+export const fetchCreatorBalances = async (connection: Connection, ids: bigint[]): Promise<Map<bigint, bigint>> => {
+  const out = new Map<bigint, bigint>();
+  for (let i = 0; i < ids.length; i += 100) {
+    const slice = ids.slice(i, i + 100);
+    const infos = await connection.getMultipleAccountsInfo(slice.map(creatorVaultPda));
+    slice.forEach((id, j) => {
+      const data = infos[j]?.data;
+      out.set(id, data && data.length >= 72 ? data.readBigUInt64LE(64) : 0n);
+    });
+  }
+  return out;
+};

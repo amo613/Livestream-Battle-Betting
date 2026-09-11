@@ -1,6 +1,7 @@
 'use client';
 // Duell-Panel: zwei Farbflächen mit schräger Naht, die dem Preis folgt; je Seite Name, Punkte und die
 // große Wahrscheinlichkeit (der Held, Regel 1). Oben die Uhr-Kachel. Alles tickt, nichts verschiebt sich.
+import { voidReasonText } from '../feed/settled.ts';
 import { useEffect, useRef, useState } from 'react';
 import type { BattleSummary, MarketState } from '@cbm/domain/types';
 import { Num } from '../../components/num.tsx';
@@ -41,7 +42,7 @@ export function Duel({ battle, market, tauS }: { battle: BattleSummary; market: 
 
   const state = !running
     ? battle.status === 'void'
-      ? { text: 'Void', cls: styles.stateOff }
+      ? { text: `Refunded · ${voidReasonText(battle.voidReason)}`, cls: styles.stateOff }
       : battle.status === 'resolved'
         ? { text: `${battle.winner === 'A' ? name(battle.creatorA) : name(battle.creatorB)} wins`, cls: styles.stateOn }
         : { text: 'Ended · awaiting result', cls: styles.stateOff }

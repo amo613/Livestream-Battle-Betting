@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { BattleSummary } from '@cbm/domain/types';
-import { SETTLED_TTL_MS, settledLabel, splitFeed } from './settled.ts';
+import { SETTLED_TTL_MS, VOID_EXPLANATION, VOID_TEXT, settledLabel, splitFeed, voidExplanation, voidReasonText } from './settled.ts';
 
 const battle = (id: string, over: Partial<BattleSummary>): BattleSummary =>
   ({ battleId: id, status: 'running', winner: null, voidReason: null, endMs: null, ...over }) as BattleSummary;
@@ -23,5 +23,16 @@ describe('settled feed', () => {
     const { live, settled } = splitFeed(battles, remembered, now);
     expect(live.map((b) => b.battleId)).toEqual(['live']);
     expect(settled.map((b) => b.battleId)).toEqual(['new', 'old', 'gone']);
+  });
+  it("Void-Texte: jeder Grund hat Kurztext und Erklärung; unbekannte Gründe bekommen einen neutralen Satz", () => {
+    for (const reason of ['room_offline', 'cut_short', 'no_result', 'data_gap', 'non_1v1', 'draw', 'unreachable']) {
+      expect(VOID_TEXT[reason]).toBeTruthy();
+      expect(VOID_EXPLANATION[reason]).toMatch(/\.$/);
+      expect(voidExplanation(reason)).toBe(VOID_EXPLANATION[reason]);
+      expect(voidReasonText(reason)).toBe(VOID_TEXT[reason]);
+    }
+    expect(voidExplanation('something_new')).toMatch(/could not be settled/);
+    expect(voidReasonText('something_new')).toBe('something_new');
+    expect(voidReasonText(null)).toBe('void');
   });
 });

@@ -1,7 +1,7 @@
 // Reine Regeln des Keepers, ohne Chain: wann ist ein Markt für Sweep oder Nachlauf fällig, wie hoch ist der Deckel,
 // wie werden RPC-Aufrufe gezählt. Getestet in rules.test.ts; SolanaKeeper ruft sie nur auf.
 import { isBattleOver } from "@cbm/domain/rules/market";
-import { MARKET_STATUS } from "@cbm/domain/program/constants";
+import { CREATOR_EXPIRY_S, MARKET_STATUS } from "@cbm/domain/program/constants";
 
 /** Verwaist heißt: on-chain offen, diesem Prozess unbekannt UND das Battle ist laut Chain-Zeit seit STALE_GRACE_MS vorbei. */
 export const STALE_GRACE_MS = 2 * 60_000;
@@ -64,6 +64,10 @@ export const acrossLanes = async <L, T>(lanes: L[], job: (lane: L) => Promise<T>
   }
   throw last;
 };
+
+/** Verfall (PLAN §15.1): Guthaben > 0 und letzte Gutschrift mindestens CREATOR_EXPIRY_S zurück; nie gutgeschrieben (0) verfällt nicht. */
+export const expiredCreators = <C extends { tiktokUserId: bigint; lastAccrualTs: number }>(creators: C[], balances: Map<bigint, bigint>, nowS: number): C[] =>
+  creators.filter((c) => (balances.get(c.tiktokUserId) ?? 0n) > 0n && c.lastAccrualTs > 0 && nowS - c.lastAccrualTs >= CREATOR_EXPIRY_S);
 
 /** Deckel: eigene offene Märkte plus fremde offene (anderer Prozess, Redeploy-Überlappung), beide zählen. */
 export const capReached = (owned: number, foreign: number, max: number): boolean => owned + foreign >= max;

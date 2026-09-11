@@ -2,7 +2,7 @@
 import { and, desc, eq, gte, ilike, inArray, or, sql } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
 import { db } from '../client.ts';
-import { battles, creatorClaims, creators, faucetGrants, markets, trades, vaultSnapshots } from '../schema.ts';
+import { battles, creatorClaims, creators, faucetGrants, markets, ticks, trades, vaultSnapshots } from '../schema.ts';
 
 /** Vault-Snapshots ab Zeitpunkt (Basis für NAV-Chart und 7-Tage-APR). */
 export const vaultSnapshotsSince = (sinceMs: number) => db.select().from(vaultSnapshots).where(gte(vaultSnapshots.t, sinceMs)).orderBy(vaultSnapshots.t);
@@ -132,3 +132,24 @@ export const creatorFeesSince = async (userId: string, sinceMs: number): Promise
     .where(and(gte(trades.t, sinceMs), or(and(eq(trades.side, 'A'), eq(battles.creatorA, userId)), and(eq(trades.side, 'B'), eq(battles.creatorB, userId)))));
   return BigInt(r?.sum ?? '0');
 };
+
+// ---- Gewinn-Karte (PLAN §15.3) ----
+
+export const battleWithCreators = async (battleId: string) => {
+  const [row] = await db
+    .select({ battle: battles, creatorA: opponentA, creatorB: opponentB, market: markets })
+    .from(battles)
+    .leftJoin(opponentA, eq(opponentA.userId, battles.creatorA))
+    .leftJoin(opponentB, eq(opponentB.userId, battles.creatorB))
+    .leftJoin(markets, eq(markets.battleId, battles.battleId))
+    .where(eq(battles.battleId, battleId))
+    .limit(1);
+  return row ?? null;
+};
+
+/** Trades einer Wallet auf einem Markt, älteste zuerst. */
+export const tradesOfWalletOnMarket = (wallet: string, marketPubkey: string) =>
+  db.select().from(trades).where(and(eq(trades.user, wallet), eq(trades.market, marketPubkey))).orderBy(trades.t);
+
+/** Modellpreis-Verlauf eines Battles (Ticks werden nur bei Score-Änderung geschrieben). */
+export const ticksOf = (battleId: string) => db.select({ t: ticks.t, pModel: ticks.pModel }).from(ticks).where(eq(ticks.battleId, battleId)).orderBy(ticks.t);

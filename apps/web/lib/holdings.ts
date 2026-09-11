@@ -73,3 +73,7 @@ export const heldSidesOf = (rows: PortfolioPosition[]): Held[] =>
   rows
     .filter((x) => (x.marketStatus === 'open' || x.marketStatus === 'suspended') && BigInt(x.sharesE6) > 0n)
     .map((r) => ({ side: r.side, sharesE6: BigInt(r.sharesE6), costE6: BigInt(r.costBasisE6) }));
+
+/** Ausgang einer realisierten Zeile (PLAN §15.2): das ist die Rendite über alle Seiten, nicht „hatte die Gewinnerseite“.
+ *  Void ist eine Erstattung, weder Gewinn noch Verlust. */
+export const realizedOutcome = (status: string | undefined, pnl: bigint): 'profit' | 'loss' | 'void' => (status === 'void' ? 'void' : pnl > 0n ? 'profit' : 'loss');

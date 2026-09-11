@@ -11,6 +11,7 @@ import { solscanTx } from '../../lib/cluster.ts';
 import { runTx, type ExecuteStep } from '../trade/execute.ts';
 import { payoutState } from '../../lib/holdings.ts';
 import { previewSell } from '../trade/quote.ts';
+import { voidReasonText } from '../feed/settled.ts';
 import styles from './portfolio.module.css';
 
 const KIND_LABEL = { buy: 'Buy', sell: 'Sell', claim: 'Payout' } as const;
@@ -199,8 +200,14 @@ export function Portfolio({ initial, viewerAddress }: { initial: PortfolioRespon
                 <Link href={`/b/${r.battleId}`} className="num muted">
                   {name(r.battleId, 'A')}
                 </Link>
+                {r.outcome === 'void' && <span className="chip chip-dashed">refunded · {voidReasonText(r.voidReason)}</span>}
+                {r.outcome === 'profit' && viewerAddress && (
+                  <Link href={`/share/${r.battleId}/${viewerAddress}`} className="chip chip-accent" title="Share your win">
+                    share
+                  </Link>
+                )}
                 <span className={styles.rule} />
-                <span className={`num ${styles.lineValue} ${pnlClass(v)}`}>{fmtE6Signed(v)}</span>
+                <span className={`num ${styles.lineValue} ${r.outcome === 'void' ? 'muted' : pnlClass(v)}`}>{r.outcome === 'void' ? 'refunded' : fmtE6Signed(v)}</span>
               </div>
             );
           })
