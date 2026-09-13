@@ -157,7 +157,9 @@ export class SolanaKeeper implements Keeper {
       await Promise.allSettled(
         stale.map(async (m) => {
           try {
-            await this.send((ops) => ops.voidMarket(m.battleId, VOID_REASON_CODE.unreachable));
+            const sig = await this.send((ops) => ops.voidMarket(m.battleId, VOID_REASON_CODE.unreachable));
+            // Status in die DB-Zeile über dasselbe Event-Ingest wie Claims: der Service kennt diesen Markt nicht mehr
+            await recordTradesFromChain(this.connection, sig).catch((e) => console.warn(`[keeper] stale void ${m.battleId} nicht gespiegelt: ${firstLine(e)}`));
             await this.recordClaims(await this.send((ops) => ops.crankClaims(m.battleId)));
             await this.creditCreators(m.battleId.toString()).catch((e) => console.warn(`[keeper] stale credit ${m.battleId}: ${firstLine(e)}`)); // Creator-Anteile auch beim Sweep-Void (PLAN §14)
             metrics.inc("keeper_void_stale");

@@ -135,4 +135,9 @@ export const claimMarketsAwaitingClose = async (maxAttempts: number, settledBefo
 
 export const markMarketClosed = (battleId: string, ms: number) => db.update(markets).set({ closedMs: ms }).where(eq(markets.battleId, battleId));
 
+/** Abschluss laut Chain-Event (MarketResolved/MarketVoided), adressiert über den Markt-Pubkey: Spiegel für Märkte, die kein
+ *  laufender Prozess mehr kennt (Keeper-Sweep nach Neustart, Befund 13.09.2026: 560 Zeilen blieben „open“). */
+export const markMarketSettled = (pubkey: string, s: { status: 'resolved' | 'void'; winner: 'A' | 'B' | null; voidReason: string | null }, ms: number) =>
+  db.update(markets).set({ status: s.status, winner: s.winner, voidReason: s.voidReason, updatedMs: ms }).where(eq(markets.pubkey, pubkey));
+
 export const bumpCloseAttempts = (battleId: string) => db.update(markets).set({ closeAttempts: sql`${markets.closeAttempts} + 1` }).where(eq(markets.battleId, battleId));

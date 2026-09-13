@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { rowsFromEvents, touchedMarkets } from './ingest.ts';
+import { rowsFromEvents, settlementsFromEvents, touchedMarkets } from './ingest.ts';
 
 const M = 'MarketPubkey111111111111111111111111111111';
 const U = 'OwnerPubkey1111111111111111111111111111111';
@@ -28,6 +28,15 @@ describe('rowsFromEvents', () => {
     const realized = rows.reduce((s, r) => s + (r.kind === 'buy' ? -r.collateral : r.collateral), 0n);
     expect(realized).toBe(0n);
     expect(rows[1]!.side).toBe('A');
+  });
+  it('settlementsFromEvents: Sieger 1 ⇒ A, 2 ⇒ B; Void-Code 7 ⇒ unreachable, 5 ⇒ data_gap, unbekannt ⇒ null; andere Events ignoriert', () => {
+    const resolved = (winner: number) => ({ name: 'marketResolved', data: { market: M, winner, scoreA: '10', scoreB: '3', obligation: '0', housePnl: '0', timestamp: '0' } });
+    const voided = (reason: number) => ({ name: 'marketVoided', data: { market: 'other', reason, refundTotal: '25000000', housePnl: '0', timestamp: '0' } });
+    expect(settlementsFromEvents([resolved(1), claimed(1n)])).toEqual([{ market: M, status: 'resolved', winner: 'A', voidReason: null }]);
+    expect(settlementsFromEvents([resolved(2)])[0]!.winner).toBe('B');
+    expect(settlementsFromEvents([voided(7), voided(5), voided(99)]).map((s) => s.voidReason)).toEqual(['unreachable', 'data_gap', null]);
+    expect(settlementsFromEvents([voided(7)])[0]).toMatchObject({ market: 'other', status: 'void', winner: null });
+    expect(settlementsFromEvents([traded(0, 1, 1n, 1n, 0n), { name: 'tickPosted', data: { market: M } }])).toEqual([]);
   });
   it('touchedMarkets nennt jeden Markt einmal', () => {
     expect(touchedMarkets([traded(0, 1, 1n, 1n, 0n), claimed(1n), { name: 'tickPosted', data: { market: 'other' } }])).toEqual([M]);

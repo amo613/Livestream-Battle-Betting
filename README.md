@@ -9,7 +9,7 @@ Lies `PLAN.md` (was wir bauen) und `CLAUDE.md` (wie wir arbeiten). Deploy nur na
 apps/engine      Oracle (TikTok-Polling) → Market-Service → Keeper (Solana) → WebSocket   :3210
 apps/web         Next.js 15, Privy-Login, Session-Keys, Liveline-Charts                     :3200
 packages/domain  Typen, Pricing (CPMM + Modell), Elo, Regeln, Vault-Mathe, Programm-Client, Tx-Builder
-packages/db      Drizzle-Schema + Queries (Postgres/Neon)
+packages/db      Drizzle-Schema + Queries (Postgres auf Railway)
 programs/battle  Anchor-Programm (Rust)         tests/battle  LiteSVM-Suite
 scripts/         create-test-usdc-mint, bootstrap, devnet-smoke
 ```

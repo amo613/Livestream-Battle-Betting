@@ -159,12 +159,18 @@ Legt nur Fehlendes an. Nach einem Devnet-Reset: Programm neu deployen, Bootstrap
 Treasury ist die ATA der Config-PDA, nie eine Nutzer-Wallet (sonst `ConstraintDuplicateMutableAccount`,
 wenn dieselbe Wallet handelt).
 
-### Datenbank (Neon)
+### Datenbank (Railway Postgres, seit 13.09.2026)
 
-`DATABASE_URL` in `.env.local` (Neon, direkte URL für Migrationen). `npm run db:generate` →
-Migrationsdatei prüfen → `npm run db:migrate`. Hinweis aus Stock-Comparison: Neons Free-Plan hat
-dort am 04.09.2026 das Transfer-Limit gerissen; Ticks deshalb schlank halten (nur bei
-Score-Änderung schreiben, 30 Tage aufbewahren) und bei Bedarf auf Railway-Postgres wechseln.
+Service `Postgres` im Railway-Projekt (Postgres 18, Volume in US East, Hobby-Deckel 5 GB). Engine und Web lesen
+`DATABASE_URL` als Referenz `${{Postgres.DATABASE_URL}}` (interne Adresse `postgres.railway.internal`, kein Egress).
+Für Migrationen und Skripte vom Mac aus gilt die öffentliche Adresse über den TCP-Proxy (`DATABASE_PUBLIC_URL` im
+Postgres-Service, Host `reseau.proxy.rlwy.net`); die steht in `.env.local` als `DATABASE_URL`.
+`npm run db:generate` → Migrationsdatei prüfen → `npm run db:migrate`.
+
+Umzug von Neon (Befund 13.09.2026: 463 MB von 512 MB Free-Plan, Ticks wachsen um 40 MB am Tag, Neon lag in eu-central-1,
+die Services in US East): `scripts/copy-db.ts` kopiert alle Tabellen als Upsert über zwei Pools, Ticks und Events nur die
+letzten 7 Tage, `--since <ms>` für das Delta nach dem Umschalten. Ablauf: Migrationen auf der neuen DB, voller Lauf,
+`DATABASE_URL` auf beiden Services umstellen (Redeploy), Delta-Lauf, Neon zwei Tage behalten, dann löschen.
 
 ## Schritt 6 — Railway + Commit
 

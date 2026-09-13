@@ -107,8 +107,10 @@ der minimale Code, der funktioniert.
   trägt `rent_payer` (Rent geht beim Claim-Crank an den Session-Key zurück), Sell prüft den Hausdeckel,
   Resolve prüft Winner gegen Scores, Handel schließt per Uhr bei τ < 8 s. Die Sprung-Pause (Δlead > 25 %) ist
   komplett raus, in Engine, Domain und Programm; `post_tick` pausiert nur noch bei τ < 8 s.
-- Read-Model: `trades` schreibt, wer sendet (Web-Route, Keeper-Crank), Positionen kommen von der Chain,
-  `ticks`/`events` werden nach 30 Tagen gelöscht. Faucet-Grants werden unter Nutzer-Sperre reserviert.
+- Read-Model: `trades` schreibt, wer sendet (Web-Route, Keeper-Crank), Positionen kommen von der Chain; `MarketResolved`/`MarketVoided`
+  aus derselben Ingest-Funktion setzen den Markt-Status (13.09.2026, damit der Sweep verwaister Märkte nach einem Neustart keine „open“-Leichen lässt),
+  `ticks`/`events` werden nach 30 Tagen gelöscht (Frist ist offen, Entscheidung steht aus). Faucet-Grants werden unter Nutzer-Sperre reserviert.
+  DB ist Railway Postgres im selben Projekt (seit 13.09.2026, vorher Neon); Zugriff vom Mac über die öffentliche Proxy-Adresse.
   Realisierter Gewinn (Portfolio, Navi, Leaderboard) folgt EINER Regel in `domain/rules/realized.ts`: ein Markt
   zählt erst, wenn er abgeschlossen ist und keine Auszahlung mehr aussteht.
 - Keeper-Nachlauf alle 2 min: verwaiste offene Märkte voiden (Status-Filter im `getProgramAccounts`, nie alle Märkte),

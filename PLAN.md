@@ -249,7 +249,7 @@ Design-Tokens werden einmal in `apps/web/app/tokens.css` definiert und nirgendwo
 
 - `creators(user_id pk, display_id, nickname, avatar, rating, battles, wins, updated_at)`
 - `battles(battle_id pk, room_id, creator_a, creator_b, start_ms, end_ms, duration_s, status, winner, void_reason, final_score_a, final_score_b, snapshot_hash)`
-- `ticks(battle_id, t, score_a, score_b, tau, p_model, source)` — nach Tag partitioniert, 30 Tage aufbewahrt
+- `ticks(battle_id, t, score_a, score_b, tau, p_model, source)` — nach Tag partitioniert, 30 Tage aufbewahrt (Frist offen, Entscheidung steht aus)
 - `markets(battle_id pk, pubkey, status, l, p_open, p_last, volume, fees, resolved_tx)`
 - `vault_snapshots(t, owned_liquidity, total_shares, nav_per_share, fee_pool, total_locked)` — alle 5 min, Basis für die APR-Anzeige
 - `faucet_grants(user_id, t, tusdc, sol)` — für das 3-pro-6-h-Limit
@@ -349,8 +349,8 @@ Herunterfahren auf laufende Auflösungen. Offen danach: Deckel nach laufenden Ba
 RPC-Zähler haben gezeigt, dass Ticks 54 % aller Aufrufe sind; statt den Tick-Takt zu strecken kommt der Pull-Oracle (§13).
 
 Entschieden: Alchemy nicht einsetzen (kein `getProgramAccounts`, 30 Mio CU/Monat reichen nur für Tage an Ticks). Arcjet bleibt
-(Free-Plan); Rate-Limits sind in-app nachbaubar, `shield` wird nicht nachgebaut. Neon bleibt, solange Compute und Transfer im
-Rahmen sind. Sybil-Regeln fürs Leaderboard erst, wenn es Preise gibt. Vor Echtgeld: Keeper-Key (`SOLANA_PAYER_SECRET_KEY`,
+(Free-Plan); Rate-Limits sind in-app nachbaubar, `shield` wird nicht nachgebaut. Neon ist am 13.09.2026 durch Railway Postgres
+ersetzt worden (Free-Plan voll, falsche Region; Ablauf in DEPLOY.md „Datenbank“). Sybil-Regeln fürs Leaderboard erst, wenn es Preise gibt. Vor Echtgeld: Keeper-Key (`SOLANA_PAYER_SECRET_KEY`,
 zugleich Upgrade-Authority) trennen und in einen Signer-Dienst (Turnkey oder Privy Server Wallets), Authority offline.
 
 ## 13. Pull-Oracle: signierte Ticks statt Dauer-Sendung (beschlossen 08.09.2026)
