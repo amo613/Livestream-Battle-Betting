@@ -8,7 +8,7 @@ vi.mock("../adapters/tiktok.ts", () => ({
   roomInfo: vi.fn(),
   battleInfo: vi.fn(),
   userRoom: vi.fn(async () => ({ ok: false, status: "net", data: null, ms: 1 })),
-  flvUrl: () => null,
+  flvUrl: vi.fn(() => null),
   quoteBigInts: (s: string) => s,
 }));
 vi.mock("./log.ts", () => ({ logEvent: vi.fn() }));
@@ -260,5 +260,27 @@ describe("tracker: Ende per Uhr, per Verschwinden, Ergebnisfenster", () => {
     const b = track.finished[track.finished.length - 1]!;
     expect(b.closeReason).toBe("room_offline");
     expect(decide(b, lastLive.t + 2_000)).toEqual({ kind: "void", reason: "room_offline" });
+  });
+
+  it("Stream-URL bleibt die erste des Battles: TikTok signiert je Poll neu, jede neue Zeichenkette ließe den Player im Browser neu starten", async () => {
+    let polls = 0;
+    vi.mocked(tiktok.flvUrl).mockImplementation((su: any) => su?.flv_pull_url?.HD1 ?? null);
+    vi.mocked(tiktok.roomInfo).mockImplementation(async () => {
+      const r = roomInfoOf(row);
+      if (r.ok) r.data.stream_url = { flv_pull_url: { HD1: `https://cdn/stage/stream_hd.flv?expire=1&sig=${++polls}` } };
+      return r;
+    });
+    const ended: BattleState[] = [];
+    const grab = (b: BattleState) => ended.push(b);
+    trackerEvents.on("ended", grab);
+    try {
+      await replay(loadFixture("normal_result"));
+    } finally {
+      trackerEvents.off("ended", grab);
+      vi.mocked(tiktok.roomInfo).mockImplementation(async () => roomInfoOf(row));
+      vi.mocked(tiktok.flvUrl).mockImplementation(() => null);
+    }
+    expect(polls).toBeGreaterThan(1);
+    expect(ended[0]!.streamUrl).toBe("https://cdn/stage/stream_hd.flv?expire=1&sig=1");
   });
 });

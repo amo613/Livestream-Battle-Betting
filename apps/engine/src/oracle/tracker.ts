@@ -246,7 +246,10 @@ async function poll(track: RoomTrack) {
   cur.lastPollAt = t;
   if (Object.keys(cur.hosts).length < 2 || cur.battleType == null) applyAnchors(cur, track, bd, lm, bs);
   cur.viewers = track.viewers;
-  if (room?.stream_url) cur.streamUrl = flvUrl(room.stream_url);
+  // Einmal setzen, wie beim Rivalen: TikTok signiert die URL bei jedem Poll neu (gleicher Pfad, andere Query), und jede
+  // neue Zeichenkette lässt den Player im Browser neu starten (Flackern der A-Kachel, Befund 13.09.2026). Die Signatur
+  // hält Stunden, ein Battle Minuten.
+  if (room?.stream_url && !cur.streamUrl) cur.streamUrl = flvUrl(room.stream_url);
   cur.raw = { linkMic: lm, battleInfo: bd };
 
   // Scores (nur wenn room/info schon dasselbe Battle zeigt)

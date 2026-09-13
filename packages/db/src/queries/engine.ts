@@ -137,6 +137,15 @@ export const markMarketClosed = (battleId: string, ms: number) => db.update(mark
 
 /** Abschluss laut Chain-Event (MarketResolved/MarketVoided), adressiert über den Markt-Pubkey: Spiegel für Märkte, die kein
  *  laufender Prozess mehr kennt (Keeper-Sweep nach Neustart, Befund 13.09.2026: 560 Zeilen blieben „open“). */
+/** Abgleich (keeper/reconcile.ts): offene Zeilen, die seit `notUpdatedSinceMs` niemand angefasst hat. */
+export const staleOpenMarkets = (notUpdatedSinceMs: number, limit: number) =>
+  db
+    .select({ battleId: markets.battleId, pubkey: markets.pubkey })
+    .from(markets)
+    .where(and(eq(markets.status, 'open'), lt(markets.updatedMs, notUpdatedSinceMs)))
+    .orderBy(markets.updatedMs)
+    .limit(limit);
+
 export const markMarketSettled = (pubkey: string, s: { status: 'resolved' | 'void'; winner: 'A' | 'B' | null; voidReason: string | null }, ms: number) =>
   db.update(markets).set({ status: s.status, winner: s.winner, voidReason: s.voidReason, updatedMs: ms }).where(eq(markets.pubkey, pubkey));
 

@@ -14,9 +14,10 @@ import { navPerShareE6 } from "@cbm/domain/vault/math";
 import { tauS } from "@cbm/domain/rules/market";
 import { CRANK_MAX_FAILURES, acrossLanes, capReached, countRpc, isRateLimited, planCrank, planSweep, rpcMethodOf, rpcStatsText, type RpcStats } from "./rules.ts";
 import { msUntilUtcHour, runCreatorSweep } from "./creator-sweep.ts";
+import { reconcileOpenRows } from "./reconcile.ts";
 import type { BattleSummary, VoidReason } from "@cbm/domain/types";
 import { recordTradesFromChain } from "@cbm/db/ingest";
-import { insertVaultSnapshot } from "@cbm/db/queries/engine";
+import { insertVaultSnapshot, staleOpenMarkets } from "@cbm/db/queries/engine";
 import * as metrics from "../oracle/metrics.ts";
 import type { ChainMarket, Keeper, SettleResult } from "./types.ts";
 
@@ -134,7 +135,7 @@ export class SolanaKeeper implements Keeper {
       daily();
     }, SWEEP_CREATORS_FIRST_MS);
     this.ready = this.voidStaleMarkets().then(() => {
-      this.staleTimer = setInterval(() => void this.voidStaleMarkets().then(() => this.crankUnclaimed()), STALE_SWEEP_MS);
+      this.staleTimer = setInterval(() => void this.voidStaleMarkets().then(() => this.crankUnclaimed()).then(() => this.reconcileOpenRows()), STALE_SWEEP_MS);
       return this.snapshotVault();
     });
   }
@@ -172,6 +173,23 @@ export class SolanaKeeper implements Keeper {
       console.warn(`[keeper] stale scan: ${firstLine(e)}`);
     } finally {
       this.sweeping = false;
+    }
+  }
+
+  /** Abgleich verwaister DB-Zeilen gegen die Chain (keeper/reconcile.ts); Signaturen älteste zuerst, damit resolve vor claim landet. */
+  private async reconcileOpenRows() {
+    try {
+      const r = await reconcileOpenRows({
+        staleOpenRows: staleOpenMarkets,
+        signaturesOf: async (pubkey) => (await this.connection.getSignaturesForAddress(new PublicKey(pubkey), { limit: 20 }, "confirmed")).reverse().map((s) => s.signature),
+        ingest: (sig) => recordTradesFromChain(this.connection, sig),
+        nowMs: Date.now,
+      });
+      if (r.rows) console.log(`[keeper] reconcile: ${r.rows} Zeilen zu lange open, ${r.replayed} Transaktionen eingespielt, ${r.failed.length} gescheitert`);
+      for (const f of r.failed) console.warn(`[keeper] reconcile ${f.battleId}: ${f.error}`);
+      if (r.failed.length) metrics.inc("keeper_errors", r.failed.length);
+    } catch (e) {
+      console.warn(`[keeper] reconcile: ${firstLine(e)}`);
     }
   }
 
