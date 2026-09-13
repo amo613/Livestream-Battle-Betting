@@ -377,6 +377,11 @@ export function startMarketService({ keeper, db, l0, signTick }: MarketServiceDe
       const { battleId: bid, tickId, tauS, scoreA, scoreB, pModelBps } = cur;
       return { ok: true, signed: signTick({ battleId: bid, tickId, tauS, scoreA, scoreB, pModelBps, issuedTs: Math.floor(Date.now() / 1000) }) };
     },
+    /** Battle und Markt für den Erstzustand der Battle-Seite (Web rendert damit serverseitig, PLAN §15.6). */
+    battle: (battleId: string): { battle: BattleSummary; market: MarketState | null } | null => {
+      const r = recs.get(battleId);
+      return r ? { battle: summaryOf(r.state, r.settlement), market: r.mirror?.snapshot() ?? null } : null;
+    },
     history: (battleId: string) => {
       const r = recs.get(battleId);
       if (!r) return null;

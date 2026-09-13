@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { useEffect, useState } from 'react';
 import type { BattleSummary, MarketState } from '@cbm/domain/types';
 import type { PortfolioPosition } from '../../lib/api-types.ts';
+import type { BattleState } from '../../lib/engine.ts';
 import { fetchHistory } from './history.ts';
 import { DEMO_BATTLE_ID, demoFixture } from '../../lib/fixtures.ts';
 import { useLiveBattle } from '../../lib/live-store.tsx';
@@ -26,8 +27,9 @@ const useNow = (ms: number) => {
   return now;
 };
 
-export function BattleView({ battleId, viewerAddress, initialHoldings, canShare = false }: { battleId: string; viewerAddress: string | null; initialHoldings: PortfolioPosition[]; canShare?: boolean }) {
-  const live = useLiveBattle(battleId);
+export function BattleView({ battleId, viewerAddress, initialHoldings, initialState = null, canShare = false }: { battleId: string; viewerAddress: string | null; initialHoldings: PortfolioPosition[]; initialState?: BattleState | null; canShare?: boolean }) {
+  // Erstzustand vom Server: Seite, Chart und Player stehen mit dem HTML, der Socket übernimmt danach (PLAN §15.6)
+  const live = useLiveBattle(battleId, initialState);
   const isDemo = battleId === DEMO_BATTLE_ID;
   // Fixture erst nach dem Mount (Date.now() im Server-Render würde nicht zum Client passen).
   const [demo, setDemo] = useState<ReturnType<typeof demoFixture> | null>(null);

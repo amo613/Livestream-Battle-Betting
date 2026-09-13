@@ -187,6 +187,13 @@ Das Dockerfile wählt die Service-Variable `RAILWAY_DOCKERFILE_PATH`; Healthchec
 `railway.<dienst>.json`, deren Pfad im Dashboard unter Settings → Config-as-code je Dienst eingetragen wird (nicht
 per CLI setzbar). Die Engine hört auf Railways `PORT`, lokal auf `ENGINE_PORT` (3210).
 
+Watch Paths (Befund 13.09.2026: Engine-Deploy vom 11.09. und Web-Deploy vom 13.09. standen auf SKIPPED, weil nur
+`/apps/<dienst>/**` beobachtet wurde und die Änderungen in `packages/*` lagen): beide Dienste beobachten jetzt
+`/apps/<dienst>/**`, `/packages/**`, `/drizzle/**`, `/package.json`, `/package-lock.json`. Die Liste steht in
+`railway.<dienst>.json` unter `build.watchPatterns` (Config-as-code gewinnt gegen das Dashboard) und ist zusätzlich im
+Dashboard gesetzt: Dienst → Settings → Build → Watch Paths. Ein Deployment mit Status SKIPPED heißt immer: der Commit
+hat keinen beobachteten Pfad berührt. Dann prüfen, ob das stimmt, sonst Deployments → „Deploy latest commit“.
+
 Variablen (per `railway variable set --service <dienst>` aus `.env.local` gesetzt, 05.09.2026):
 - Engine: `DATABASE_URL`, `SOLANA_DEVNET_RPC_URL`, `SOLANA_DEVNET_RPC_URL_2`, `SOLANA_DEVNET_RPC_URL_3`, `SOLANA_PAYER_SECRET_KEY`,
   `SOLANA_PAYER_PUBKEY`, `TEST_USDC_MINT`, `KEEPER_MAX_OPEN`, `RAILWAY_DOCKERFILE_PATH`.

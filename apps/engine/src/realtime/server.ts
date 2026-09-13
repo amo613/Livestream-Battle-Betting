@@ -1,5 +1,6 @@
 // HTTP der Engine: nur das, was die Web-App braucht. WebSocket (ws.ts) auf demselben Server und
-// /api/battles/:id/history für den Chart-Backfill, /health für den Railway-Healthcheck. Keine eigene Oberfläche.
+// /api/battles/:id für den Erstzustand der Battle-Seite (Web rendert damit serverseitig), /api/battles/:id/history für den
+// Chart-Backfill, /health für den Railway-Healthcheck. Keine eigene Oberfläche.
 import { createServer, type ServerResponse } from "node:http";
 import { env } from "@cbm/domain/env";
 import { toWire } from "@cbm/domain/program/signed-tick";
@@ -30,6 +31,10 @@ export function startServer(service: MarketService, keeper?: { stats(): string }
     if (parts[0] === "api" && parts[1] === "battles" && parts[2] && parts[3] === "history") {
       const h = service.history(parts[2]);
       return h ? json(res, h) : json(res, { error: "not found" }, 404);
+    }
+    if (parts[0] === "api" && parts[1] === "battles" && parts[2] && !parts[3]) {
+      const b = service.battle(parts[2]);
+      return b ? json(res, b) : json(res, { error: "not found" }, 404);
     }
     json(res, { error: "not found" }, 404);
   });

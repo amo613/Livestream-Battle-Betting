@@ -121,7 +121,8 @@ der minimale Code, der funktioniert.
   Schlüssel TikTok-User-ID, Profil aus `api-live/user/room` (domain/tiktok/profile.ts), Bilanz aus `battles`.
   Leaderboard mit Woche/Gesamt und Serie (`domain/rules/ranking.ts`); Portfolio zeigt „awaiting payout“ 2 min lang.
 - WS: pro Tick nur der letzte Verlaufspunkt (`history`/`priceHistory` mit einem Element), der Client hängt an;
-  volle Verläufe im Snapshot und über `/api/battles/:id/history`.
+  volle Verläufe im Snapshot und über `/api/battles/:id/history`. Die Battle-Seite rendert mit dem Erstzustand aus
+  `GET /api/battles/:id` (serverseitig über `ENGINE_URL`, PLAN.md §15.6), damit Chart und Player nicht auf den Snapshot warten.
 - Pull-Oracle (08.09.2026, PLAN.md §13): der Keeper postet keine Ticks und Halts mehr. Die Engine signiert den aktuellen
   Tick auf Anfrage (`GET /api/markets/:id/tick`, `domain/program/signed-tick.ts`, Signer = Keeper-Key), die Web-Build-Route
   legt Ed25519-Instruction plus `buy_with_tick`/`sell_with_tick` in die Transaktion (`ENGINE_URL`), das Programm prüft

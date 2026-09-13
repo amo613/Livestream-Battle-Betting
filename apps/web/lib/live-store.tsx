@@ -99,7 +99,16 @@ export const useLive = (): LiveState => {
   return useSyncExternalStore(store.subscribe, store.getSnapshot, () => EMPTY);
 };
 
-export const useLiveBattle = (battleId: string): { battle: BattleSummary | null; market: MarketState | null; status: WsStatus } => {
+/** Battle der Seite: aus dem Socket, sonst der serverseitig gelieferte Erstzustand, solange noch kein Snapshot da ist.
+ *  Nach dem ersten Snapshot zählt nur der Socket: fehlt das Battle dort, ist es weg (nicht ewig den Erstzustand zeigen). */
+export const pickLiveBattle = (s: LiveState, battleId: string, initial: { battle: BattleSummary; market: MarketState | null } | null): { battle: BattleSummary | null; market: MarketState | null } => {
+  const live = s.battles[battleId];
+  if (live) return { battle: live, market: s.markets[battleId] ?? null };
+  if (initial && s.lastMessageAt === 0) return { battle: initial.battle, market: initial.market };
+  return { battle: null, market: null };
+};
+
+export const useLiveBattle = (battleId: string, initial: { battle: BattleSummary; market: MarketState | null } | null = null): { battle: BattleSummary | null; market: MarketState | null; status: WsStatus } => {
   const s = useLive();
-  return { battle: s.battles[battleId] ?? null, market: s.markets[battleId] ?? null, status: s.status };
+  return { ...pickLiveBattle(s, battleId, initial), status: s.status };
 };

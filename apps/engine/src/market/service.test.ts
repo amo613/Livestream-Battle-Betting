@@ -187,6 +187,11 @@ describe("market service", () => {
     expect(keeper.of("resolve")).toHaveLength(0);
     expect(db.battle).toHaveBeenCalledWith(expect.objectContaining({ battleId: "7681420440448371464", status: "resolved", winner: "B" })); // Host hat verloren
     expect(svc.summaries().map((s) => s.battleId)).toEqual(["7681421834307177224"]); // erstes ist geschlossen + entschieden ⇒ entfernt
+    // Erstzustand für die Battle-Seite: Battle plus Markt (der zweite hat einen), unbekannt ⇒ null
+    const state = svc.battle("7681421834307177224");
+    expect(state?.battle.battleId).toBe("7681421834307177224");
+    expect(state?.market?.battleId).toBe("7681421834307177224");
+    expect(svc.battle("7681420440448371464")).toBeNull();
     svc.stop();
   });
 });

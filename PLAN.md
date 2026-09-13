@@ -758,5 +758,30 @@ Verkauf mindert den Einsatz, Void ⇒ keine Karte, Verdichtung des Verlaufs auf 
 - **Regionen.** Nicht nach Uhrzeit filtern (TikTok läuft rund um die Uhr); ein Regionsfilter im Feed lohnt erst mit mehr
   Battles.
 
+### 15.6 Battle-Seite: Erstzustand vom Server (13.09.2026)
+
+**Befund.** Lighthouse-Wasserfall gegen Produktion: HTML 300 ms, Scripts fertig 430 ms, erster Inhalt 362 ms, aber der
+Video-Player startete erst bei 881 ms, weil die Stream-URL erst mit dem WebSocket-Snapshot kam (Handshake nach US East
+245 ms, dann Snapshot, dann mpegts.js nachladen). Die Datenbank (5 ms je Abfrage) und Node waren es nicht.
+
+**Änderung.** Engine-Route `GET /api/battles/:id` (Battle plus Markt aus dem Spiegel). Die Battle-Seite holt sie
+serverseitig über `ENGINE_URL` (`lib/engine.ts` `fetchBattleState`, 1,5 s Timeout, parallel zu Bestand und Gewinn-Karte) und
+gibt sie der Ansicht als `initialState`; `useLiveBattle` zeigt ihn, bis der erste Snapshot da ist, danach zählt nur der Socket
+(`pickLiveBattle`, getestet). mpegts.js wird beim Laden der Seite vorgeholt. Ohne Engine-Antwort verhält sich die Seite wie
+vorher. Bewusst nicht drin: Wächter für einen Stream, der nichts liefert (TikTok-Edge; Seite ist dann schon fertig).
+
+**Messung** (Chrome per Puppeteer, lokal, WebSocket über einen Proxy mit 240 ms Laufzeit wie nach US East, drei Läufe,
+Stream-Start = erster FLV-Request; Videobild hängt am TikTok-CDN und schwankt):
+
+| | vorher | nachher |
+|---|---|---|
+| Scripts fertig | 250 / 258 / 331 ms | 296 / 273 / 244 ms |
+| Stream-Start | 592 / 583 / 656 ms | 381 / 340 / 301 ms |
+| erstes Videobild | 1.680 / 1.143 / 1.033 ms | 846 / 676 / 1.427 ms |
+
+Der Player startet damit rund 40 ms nach den Scripts statt 300 ms später. Messskript und Proxy liegen nicht im Repo
+(Puppeteer aus dem Lighthouse-Cache, `npx lighthouse@12`); Vorgehen: Engine lokal mit `KEEPER=noop` und leerer DB, Web lokal
+mit `NEXT_PUBLIC_WS_URL` auf den Proxy gebaut.
+
 ## 16. Quellen (Details in den Recherche-Notizen vom 2026-09-03/04)
 Paradigm pm-AMM (2024) und Moallemi et al. (arXiv 2607.17428, 2026); Stern (JASA 1994); Azuro-vAMM- und Cash-out-Doku; Betfair In-Play-Verzögerung; Solana-Fees/Compute-Doku; Anchor-1.0-Notizen; Phantom-Connect-Doku; Kora (Solana Foundation); Helius Commitment Levels; GGL zu Polymarket (2025); Taylor Wessing (2026); Liveline-Repo; Design-Referenzen (Linear, Vercel Geist, Stripe, Polymarket, Kalshi, Hyperliquid, Robinhood, Twitch „Beyond Purple“, Flashscore, Sofascore); KI-Slop-Merkmale (Developers Digest 2026-04, Solo Design 2026-06, 925 Studios 2026-03).

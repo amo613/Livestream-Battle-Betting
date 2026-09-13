@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { BattleSummary, MarketState, WsMessage } from '@cbm/domain/types';
 import { SETTLED_TTL_MS } from '../features/feed/settled.ts';
-import { createLiveStore } from './live-store.tsx';
+import { createLiveStore, pickLiveBattle } from './live-store.tsx';
 
 const battle = (id: string, over: Partial<BattleSummary> = {}): BattleSummary => ({ battleId: id, status: 'running', history: [{ t: 1, a: 0, b: 0 }], ...over }) as BattleSummary;
 const market = (id: string): MarketState => ({ battleId: id, status: 'open', priceHistory: [{ t: 1, pA: 5000 }] }) as MarketState;
@@ -43,5 +43,18 @@ describe('live store', () => {
     expect(store.getSnapshot().battles['1']!.history.map((p) => p.t)).toEqual([1, 2, 3]);
     store.apply(msg({ type: 'battle', battle: battle('1', { history: [{ t: 3, a: 2, b: 0 }] }) })); // Duplikat
     expect(store.getSnapshot().battles['1']!.history.map((p) => p.t)).toEqual([1, 2, 3]);
+  });
+});
+
+describe('pickLiveBattle', () => {
+  const initial = { battle: battle('1', { streamUrlA: 'https://a.flv' } as Partial<BattleSummary>), market: market('1') };
+  it('vor dem ersten Snapshot zählt der Erstzustand, danach nur der Socket', () => {
+    const store = createLiveStore();
+    expect(pickLiveBattle(store.getSnapshot(), '1', initial).battle?.streamUrlA).toBe('https://a.flv');
+    expect(pickLiveBattle(store.getSnapshot(), '1', null).battle).toBeNull();
+    store.apply(msg({ type: 'snapshot', battles: [battle('2')], markets: [] }));
+    expect(pickLiveBattle(store.getSnapshot(), '1', initial).battle).toBeNull(); // Snapshot kennt es nicht ⇒ weg
+    store.apply(msg({ type: 'battle', battle: battle('1', { status: 'ended' }) }));
+    expect(pickLiveBattle(store.getSnapshot(), '1', initial).battle?.status).toBe('ended'); // Socket gewinnt
   });
 });

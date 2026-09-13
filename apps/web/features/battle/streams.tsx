@@ -6,6 +6,9 @@ import type { BattleSummary, Creator } from '@cbm/domain/types';
 import { fmtCompact } from '../../lib/fmt.ts';
 import styles from './battle.module.css';
 
+// Player-Modul schon beim Laden der Seite holen, nicht erst, wenn die Stream-URL feststeht (spart den Chunk aus der Startkette)
+if (typeof window !== 'undefined') void import('mpegts.js');
+
 function Stream({ url, creator, side, viewers }: { url: string | null; creator: Creator; side: 'A' | 'B'; viewers: number | null }) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const [error, setError] = useState<string | null>(null);
