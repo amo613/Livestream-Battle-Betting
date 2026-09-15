@@ -55,6 +55,8 @@ export const battles = pgTable(
     finalScoreA: integer('final_score_a').notNull().default(0),
     finalScoreB: integer('final_score_b').notNull().default(0),
     detectedMs: ms('detected_ms').notNull(),
+    /** regionale TikTok-Feeds, in denen der Room gefunden wurde (Codes wie DE, TR), nicht der Sitz des Creators (14.09.2026) */
+    regions: text('regions').array().notNull().default(sql`'{}'::text[]`),
   },
   (t) => [index('battles_detected_idx').on(t.detectedMs)],
 );
@@ -92,6 +94,8 @@ export const markets = pgTable('markets', {
   /** close_market gelandet (PLAN §14.7); null = steht aus */
   closedMs: ms('closed_ms'),
   closeAttempts: integer('close_attempts').notNull().default(0),
+  /** Preisverlauf der Seite A beim Abschluss auf 60 Punkte verdichtet ({t, p} in bps), für die Gewinn-Karte nach der Tick-Retention (14.09.2026) */
+  series: jsonb('series').$type<{ t: number; p: number }[]>(),
 });
 
 export const trades = pgTable(

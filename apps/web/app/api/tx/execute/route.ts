@@ -29,9 +29,9 @@ export const POST = withErrors(async (request) => {
   const signature = await connection.sendRawTransaction(raw, { skipPreflight: false, maxRetries: 3 });
   await confirmByPolling(connection, signature, body.data.lastValidBlockHeight);
   // Historie aus den Events der bestätigten Tx; Fehler hier ändern nichts an der Chain.
-  const { touched } = await recordTradesFromChain(connection, signature).catch((err) => {
+  const { touched, rows } = await recordTradesFromChain(connection, signature).catch((err) => {
     console.warn('[tx/execute] Trade nicht gespeichert:', err);
-    return { touched: [] as string[] };
+    return { touched: [] as string[], rows: [] as { kind: string; side: string; shares: bigint; collateral: bigint }[] };
   });
   const market = touched[0];
   const holdings = market
@@ -40,6 +40,8 @@ export const POST = withErrors(async (request) => {
         return undefined;
       })
     : undefined;
-  const res: TxExecuteResponse = { signature, ...(holdings ? { holdings } : {}) };
+  const first = rows[0];
+  const trade: TxExecuteResponse['trade'] = first ? { kind: first.kind as 'buy' | 'sell' | 'claim', side: first.side as 'A' | 'B', sharesE6: first.shares.toString(), collateralE6: first.collateral.toString() } : undefined;
+  const res: TxExecuteResponse = { signature, ...(holdings ? { holdings } : {}), ...(trade ? { trade } : {}) };
   return Response.json(res);
 });

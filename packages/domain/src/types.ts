@@ -50,6 +50,8 @@ export interface BattleSummary {
   streamUrlA: string | null;
   streamUrlB: string | null;
   detectedAt: number;
+  /** regionale TikTok-Feeds, in denen der Room gefunden wurde (Codes wie DE, TR); nicht der Sitz des Creators */
+  regions: string[];
   history: { t: number; a: number; b: number }[];
 }
 

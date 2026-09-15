@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { SERIES_POINTS, condense, shareCardData, type ShareBattle, type ShareTrade } from './share-card.ts';
+import { SERIES_POINTS, shareCardData, type ShareBattle, type ShareTrade } from './share-card.ts';
 
 const battle: ShareBattle = {
   battleId: '42',
@@ -12,7 +12,7 @@ const battle: ShareBattle = {
   creatorB: { displayId: 'beta', nickname: 'Beta', avatar: null },
 };
 const T = (side: 'A' | 'B', kind: ShareTrade['kind'], shares: number, collateral: number, t: number): ShareTrade => ({ side, kind, sharesE6: BigInt(shares), collateralE6: BigInt(collateral), t });
-const ticks = Array.from({ length: 151 }, (_, i) => ({ t: 700_000 + i * 2_000, pModel: 3_400 + i * 40 })); // 34 % → 94 %
+const ticks = Array.from({ length: 151 }, (_, i) => ({ t: 700_000 + i * 2_000, p: 3_400 + i * 40 })); // 34 % → 94 %
 
 describe('shareCardData', () => {
   it('Kauf 25 zu 34 c ⇒ 73,5 Anteile, Claim 73,5 ⇒ +48,5 tUSDC, +194 %; Verlauf der Gewinnerseite, Einstieg markiert', () => {
@@ -48,12 +48,14 @@ describe('shareCardData', () => {
     expect(card.exitX).toBeCloseTo(0.8, 5); // 240 s von 300 s
     expect(card.series[0]!.p).toBe(3_400); // Verlauf der gehandelten Seite A
   });
-  it('Verkauf mit Verlust ⇒ keine Karte; bei beiden Seiten zählt die Seite mit dem größeren Kauf', () => {
+  it('Verkauf mit Verlust ⇒ keine Karte; bei beiden Seiten zählt die Seite mit dem größeren Verkaufsgewinn, nicht die mit dem größeren Kauf', () => {
     const b = { ...battle, winner: 'B' as const };
     expect(shareCardData(b, [T('A', 'buy', 100_000_000, 45_000_000, 760_000), T('A', 'sell', 100_000_000, 30_000_000, 940_000)], ticks)).toBeNull();
-    const card = shareCardData(b, [T('A', 'buy', 10_000_000, 4_000_000, 760_000), T('B', 'buy', 100_000_000, 50_000_000, 770_000), T('B', 'sell', 100_000_000, 80_000_000, 940_000)], ticks)!;
+    // A: 60 gekauft, 55 verkauft (−5); B: 10 gekauft, 40 verkauft (+30) ⇒ Karte für B, obwohl A der größere Kauf war
+    const card = shareCardData(b, [T('A', 'buy', 100_000_000, 60_000_000, 760_000), T('A', 'sell', 100_000_000, 55_000_000, 900_000), T('B', 'buy', 20_000_000, 10_000_000, 770_000), T('B', 'sell', 20_000_000, 40_000_000, 940_000)], ticks)!;
     expect(card.side).toBe('B');
-    expect(card.pnlE6).toBe(26_000_000n); // 80 − 54
+    expect(card.pnlE6).toBe(25_000_000n); // 95 − 70
+    expect(card.exitPriceBps).toBe(20_000); // 40 / 20 Anteile
   });
   it('Verkauf zählt in den Gewinn, nicht in den Einsatz; Seite B spiegelt den Verlauf', () => {
     const b = { ...battle, winner: 'B' as const };
@@ -69,15 +71,5 @@ describe('shareCardData', () => {
     expect(shareCardData(battle, [buy], ticks)).toBeNull(); // noch kein Claim, kein Verkauf
     expect(shareCardData({ ...battle, winner: 'B' }, [T('A', 'buy', 10n as never, 5_000_000, 760_000), T('A', 'claim', 0, 0, 900_000)], ticks)).toBeNull();
     expect(shareCardData(battle, [T('A', 'buy', 100_000_000, 90_000_000, 760_000), T('A', 'claim', 80_000_000, 80_000_000, 900_000)], ticks)).toBeNull(); // Auszahlung < Einsatz
-  });
-  it('condense: höchstens 60 Punkte, erster und letzter bleiben; kurze Reihen unverändert', () => {
-    const short = [1, 2, 3];
-    expect(condense(short)).toEqual(short);
-    const long = Array.from({ length: 1_000 }, (_, i) => i);
-    const c = condense(long);
-    expect(c.length).toBe(SERIES_POINTS);
-    expect(c[0]).toBe(0);
-    expect(c[SERIES_POINTS - 1]).toBe(999);
-    expect(shareCardData(battle, [T('A', 'buy', 1_000_000, 500_000, 1), T('A', 'claim', 1_000_000, 1_000_000, 2)], [])!.series).toEqual([]);
   });
 });

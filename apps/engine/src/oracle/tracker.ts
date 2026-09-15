@@ -47,6 +47,8 @@ export interface RoomTrack {
   stopReason: string | null;
   viewers: number;
   lastFinalizedId: string | null;
+  /** Feed-Regionen, in denen der Room gefunden wurde (Codes wie DE, TR) */
+  regions: string[];
 }
 
 export const rooms = new Map<string, RoomTrack>();
@@ -88,6 +90,7 @@ function emptyBattle(roomId: string, battleId: string, host: RoomTrack): BattleS
     pollErrors: 0,
     durationChanges: 0,
     streamUrl: null,
+    regions: host.regions,
     events: [],
     sources: { poll: "selfmade-poll" },
     history: [],
@@ -364,7 +367,7 @@ async function loop(track: RoomTrack) {
 }
 
 /** Registriert einen Tracker ohne Poll-Schleife (Tests treiben ihn mit pollOnce). */
-export function createTrack(roomId: string, hostDisplayId: string, hostUserId: string, viewers: number): RoomTrack {
+export function createTrack(roomId: string, hostDisplayId: string, hostUserId: string, viewers: number, regions: string[] = []): RoomTrack {
   const track: RoomTrack = {
     roomId,
     hostDisplayId,
@@ -379,14 +382,15 @@ export function createTrack(roomId: string, hostDisplayId: string, hostUserId: s
     stopReason: null,
     viewers,
     lastFinalizedId: null,
+    regions,
   };
   rooms.set(roomId, track);
   return track;
 }
 
-export function startTracking(roomId: string, hostDisplayId: string, hostUserId: string, viewers: number): RoomTrack | null {
+export function startTracking(roomId: string, hostDisplayId: string, hostUserId: string, viewers: number, regions: string[] = []): RoomTrack | null {
   if (rooms.has(roomId)) return rooms.get(roomId)!;
-  const track = createTrack(roomId, hostDisplayId, hostUserId, viewers);
+  const track = createTrack(roomId, hostDisplayId, hostUserId, viewers, regions);
   logEvent("tracker_started", { roomId, host: hostDisplayId, viewers });
   void loop(track);
   return track;

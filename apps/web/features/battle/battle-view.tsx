@@ -94,7 +94,7 @@ export function BattleView({ battleId, viewerAddress, initialHoldings, initialSt
         <EventLog battle={battle} market={market} history={history} trades={trades} />
       </div>
       <aside className={styles.ticket}>
-        <Ticket battle={battle} market={market} tauS={tauS} viewerAddress={viewerAddress} holdings={holdings} onHoldings={setHoldings} onTrade={(t) => setTrades((x) => [...x, t])} />
+        <Ticket battle={battle} market={market} tauS={tauS} viewerAddress={viewerAddress} holdings={holdings} trades={trades} onHoldings={setHoldings} onTrade={(t) => setTrades((x) => [...x, t])} />
       </aside>
     </div>
   );

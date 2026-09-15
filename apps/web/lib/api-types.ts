@@ -41,6 +41,8 @@ export interface TxExecuteResponse {
   signature: string;
   /** Bestand des Nutzers im berührten Markt nach der Transaktion (Chain-Stand); fehlt bei Session/Vault. */
   holdings?: PortfolioPosition[];
+  /** bestätigter Trade aus den Programm-Events (Anteile, Collateral wie beim Nutzer gebucht); fehlt, wenn die Tx keinen Trade trug */
+  trade?: { kind: 'buy' | 'sell' | 'claim'; side: 'A' | 'B'; sharesE6: string; collateralE6: string };
 }
 
 export interface FaucetResponse {

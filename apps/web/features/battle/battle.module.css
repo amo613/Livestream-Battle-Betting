@@ -200,6 +200,16 @@
   color: var(--text-faint);
   text-transform: uppercase;
 }
+/* Feed-Region(en), in denen der Room gefunden wurde: Teil des Info-Streifens, nicht lauter als der Tick */
+.region {
+  font-family: var(--font-mono);
+  font-size: 9px;
+  letter-spacing: 0.14em;
+  color: var(--text-2);
+  text-transform: uppercase;
+  padding: 3px 7px;
+  border: 1px solid var(--line-strong);
+}
 
 /* ---- Streams ------------------------------------------------------------ */
 .strip {

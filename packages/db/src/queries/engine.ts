@@ -33,6 +33,7 @@ export const upsertBattle = (b: BattleRow) =>
         voidReason: b.voidReason,
         finalScoreA: b.finalScoreA,
         finalScoreB: b.finalScoreB,
+        regions: b.regions,
       },
     });
 
@@ -46,7 +47,7 @@ export const upsertMarket = (m: MarketRow) =>
     .values(m)
     .onConflictDoUpdate({
       target: markets.battleId,
-      set: { status: m.status, pLast: m.pLast, winner: m.winner, voidReason: m.voidReason, resolvedTx: m.resolvedTx, updatedMs: m.updatedMs },
+      set: { status: m.status, pLast: m.pLast, winner: m.winner, voidReason: m.voidReason, resolvedTx: m.resolvedTx, updatedMs: m.updatedMs, series: m.series },
     });
 
 export const insertEvent = (type: string, battleId: string | null, payload: unknown, t: number) =>

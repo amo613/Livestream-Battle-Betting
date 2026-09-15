@@ -6,6 +6,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { BattleSummary, MarketState } from '@cbm/domain/types';
 import { Num } from '../../components/num.tsx';
 import { countdownTone, fmtClock, fmtInt } from '../../lib/fmt.ts';
+import { regionName } from '../feed/regions.ts';
 import styles from './battle.module.css';
 
 const pct = (v: number) => String(Math.round(v));
@@ -90,6 +91,11 @@ export function Duel({ battle, market, tauS }: { battle: BattleSummary; market: 
         <span className={styles.clockSep} aria-hidden />
         <span className={`${styles.state} ${state.cls}`}>{state.text}</span>
         {market && <span className={styles.tick}>Tick #{market.tickId}</span>}
+        {battle.regions.length > 0 && (
+          <span className={styles.region} title={battle.regions.map(regionName).join(', ')}>
+            {battle.regions.join(' · ')}
+          </span>
+        )}
       </div>
     </section>
   );

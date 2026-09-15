@@ -93,6 +93,7 @@ export const summaryOf = (b: BattleState, settlement: Settlement): BattleSummary
     streamUrlA: b.streamUrl,
     streamUrlB: rival ? (b.hosts[rival]?.streamUrl ?? null) : null,
     detectedAt: b.detectedAt,
+    regions: b.regions,
     history: b.history.map((h) => ({ t: h.t, a: h.scores[b.hostUserId] ?? 0, b: rival ? (h.scores[rival] ?? 0) : 0 })),
   };
 };

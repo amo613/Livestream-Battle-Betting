@@ -42,6 +42,56 @@
   color: var(--accent);
 }
 
+/* Regionsfilter: Chips in der Hairline-Sprache der Kacheln, aktive Region im Akzent */
+.regions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 0 34px 18px;
+}
+.regionsLabel {
+  font-family: var(--font-mono);
+  font-size: 9px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--text-faint);
+  margin-right: 6px;
+}
+.regionChip {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  padding: 6px 10px;
+  border: 1px solid var(--line);
+  background: transparent;
+  color: var(--text-2);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  cursor: pointer;
+  line-height: 1;
+}
+.regionChip:hover {
+  border-color: var(--line-strong);
+  color: var(--text);
+}
+.regionOn {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.regionCount {
+  font-size: 10px;
+  font-weight: 400;
+  color: var(--text-faint);
+}
+.regionOn .regionCount {
+  color: var(--accent);
+  opacity: 0.8;
+}
+
 .scroll {
   overflow-x: auto;
 }

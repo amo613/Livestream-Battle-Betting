@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { AUTO_PAYOUT_GRACE_MS, heldSidesOf, payoutState, positionRows, realizedOutcome } from './holdings.ts';
+import { AUTO_PAYOUT_GRACE_MS, closedFromTrades, heldSidesOf, payoutState, positionRows, realizedOutcome } from './holdings.ts';
 
 const market = (status: number, winner = 0) => ({ battleId: '42', status, winner });
 const pos = (sharesA: bigint, sharesB: bigint, costBasisA: bigint, costBasisB: bigint) => ({ sharesA, sharesB, costBasisA, costBasisB });
@@ -61,5 +61,17 @@ describe('heldSidesOf', () => {
     expect(realizedOutcome('resolved', 5n)).toBe('profit');
     expect(realizedOutcome('resolved', 0n)).toBe('loss');
     expect(realizedOutcome('resolved', -5n)).toBe('loss');
+  });
+});
+
+describe('closedFromTrades', () => {
+  it('nur Verkäufe mit Einstand werden zu geschlossenen Positionen; Käufe und Verkäufe ohne Einstand nicht', () => {
+    const rows = closedFromTrades([
+      { side: 'A', kind: 'buy', sharesE6: 111_570_000n, collateralE6: 24_530_000n, t: 1 },
+      { side: 'A', kind: 'sell', sharesE6: 111_570_000n, collateralE6: 15_830_000n, costE6: 24_530_000n, t: 2 },
+      { side: 'B', kind: 'sell', sharesE6: 1n, collateralE6: 1n, t: 3 },
+    ]);
+    expect(rows).toEqual([{ side: 'A', sharesE6: 111_570_000n, costE6: 24_530_000n, payoutE6: 15_830_000n, t: 2 }]);
+    expect(rows[0]!.payoutE6 - rows[0]!.costE6).toBe(-8_700_000n); // −8.70 wie im Ticket
   });
 });

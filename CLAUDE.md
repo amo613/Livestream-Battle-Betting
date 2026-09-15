@@ -111,7 +111,8 @@ der minimale Code, der funktioniert.
   aus derselben Ingest-Funktion setzen den Markt-Status. Netz dahinter (13.09.2026, `keeper/reconcile.ts`): alle 2 min werden DB-Zeilen,
   die über 10 min „open“ stehen, über die Transaktionen ihres Markt-Kontos neu eingespielt (idempotent, ≤ 20 je Lauf); damit ist
   die Chain die Quelle für den Spiegel, unabhängig davon, welcher Prozess den Abschluss gesendet hat. Prüfung: „open“-Zeilen älter als 12 min = 0,
-  `ticks`/`events` werden nach 30 Tagen gelöscht (Frist ist offen, Entscheidung steht aus). Faucet-Grants werden unter Nutzer-Sperre reserviert.
+  `ticks`/`events` werden nach 7 Tagen gelöscht (14.09.2026); die Gewinn-Karte hat ihre Kurve in `markets.series` (Pool-Preis der
+  Seite A, beim Abschluss verdichtet), Märkte ohne `series` fallen auf die Modellwahrscheinlichkeit aus `ticks` zurück. Faucet-Grants werden unter Nutzer-Sperre reserviert.
   DB ist Railway Postgres im selben Projekt (seit 13.09.2026, vorher Neon); Zugriff vom Mac über die öffentliche Proxy-Adresse.
   Realisierter Gewinn (Portfolio, Navi, Leaderboard) folgt EINER Regel in `domain/rules/realized.ts`: ein Markt
   zählt erst, wenn er abgeschlossen ist und keine Auszahlung mehr aussteht.

@@ -135,7 +135,7 @@ npx tsx scripts/update-config.ts           # 1,2 % Basis, 2 % Rampe, 25 % Creato
 Direkt nach dem Programm-Upgrade ausführen, BEVOR Engine und Web mit dem neuen `CONFIG_PARAMS` deployen: Spiegel und
 Web-Quote rechnen mit diesen Werten, die Chain muss dieselben haben (sonst SharesBelowMinimum bei jedem Trade).
 Danach `npm run db:migrate` (Migration 0003: Besitzer-Spalten, `creator_claims`, `creators_credited_ms`, `trades.creator_fee`;
-Migration 0004: `closed_ms`, `close_attempts`).
+Migration 0004: `closed_ms`, `close_attempts`). Migration 0005 (14.09.2026, auf Railway angewandt): `battles.regions`, `markets.series`.
 
 ### Markt-Konten schließen (PLAN.md §14.7)
 

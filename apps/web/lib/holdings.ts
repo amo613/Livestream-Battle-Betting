@@ -74,6 +74,18 @@ export const heldSidesOf = (rows: PortfolioPosition[]): Held[] =>
     .filter((x) => (x.marketStatus === 'open' || x.marketStatus === 'suspended') && BigInt(x.sharesE6) > 0n)
     .map((r) => ({ side: r.side, sharesE6: BigInt(r.sharesE6), costE6: BigInt(r.costBasisE6) }));
 
+export interface ClosedPosition {
+  side: 'A' | 'B';
+  sharesE6: bigint;
+  costE6: bigint;
+  payoutE6: bigint;
+  t: number;
+}
+
+/** In dieser Sitzung verkaufte Seiten (Ticket zeigt sie weiter, mit „Sold“); ein Verkauf ohne bekannten Einstand wird ausgelassen. */
+export const closedFromTrades = (trades: { side: 'A' | 'B'; kind: 'buy' | 'sell'; sharesE6: bigint; collateralE6: bigint; costE6?: bigint; t: number }[]): ClosedPosition[] =>
+  trades.filter((t) => t.kind === 'sell' && t.costE6 != null).map((t) => ({ side: t.side, sharesE6: t.sharesE6, costE6: t.costE6!, payoutE6: t.collateralE6, t: t.t }));
+
 /** Ausgang einer realisierten Zeile (PLAN §15.2): das ist die Rendite über alle Seiten, nicht „hatte die Gewinnerseite“.
  *  Void ist eine Erstattung, weder Gewinn noch Verlust. */
 export const realizedOutcome = (status: string | undefined, pnl: bigint): 'profit' | 'loss' | 'void' => (status === 'void' ? 'void' : pnl > 0n ? 'profit' : 'loss');

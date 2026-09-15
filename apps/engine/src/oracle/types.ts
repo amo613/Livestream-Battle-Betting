@@ -55,6 +55,7 @@ export interface BattleState {
   pollErrors: number;
   durationChanges: number;
   streamUrl: string | null;
+  regions: string[];
   events: BattleEvent[];
   sources: { poll: Source };
   history: { t: number; scores: Record<string, number> }[];

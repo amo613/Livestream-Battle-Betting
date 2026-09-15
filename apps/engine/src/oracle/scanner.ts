@@ -58,7 +58,14 @@ export async function runScan() {
   try {
     const perRegion = await mapLimit(REGIONS, 5, scanRegion);
     const seen = new Map<string, FeedRoom>();
-    for (const list of perRegion) for (const r of list) if (r?.id_str) seen.set(r.id_str, r);
+    const regionsOf = new Map<string, string[]>(); // ein Room kann in mehreren regionalen Feeds stehen
+    perRegion.forEach((list, i) => {
+      for (const r of list) {
+        if (!r?.id_str) continue;
+        seen.set(r.id_str, r);
+        regionsOf.set(r.id_str, [...(regionsOf.get(r.id_str) ?? []), REGIONS[i]!]);
+      }
+    });
     const candidates = [...seen.values()].filter(isCoHostCandidate).sort((a, b) => (b.user_count || 0) - (a.user_count || 0));
     scanState.roomsSeen = seen.size;
     scanState.candidates = candidates.length;
@@ -77,7 +84,7 @@ export async function runScan() {
         found++;
         if (rooms.size < MAX_TRACKED) {
           qualified++;
-          startTracking(c.id_str, c.owner.display_id, c.owner.id_str, c.user_count || 0);
+          startTracking(c.id_str, c.owner.display_id, c.owner.id_str, c.user_count || 0, regionsOf.get(c.id_str) ?? []);
         }
       }
     });

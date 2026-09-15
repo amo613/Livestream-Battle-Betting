@@ -1,6 +1,7 @@
 // Gewinn-Karte (PLAN §15.3): reine Abbildung aus Battle, Trades der Wallet und Modellpreis-Verlauf. Nur für aufgelöste
 // Märkte, auf denen die Wallet netto gewonnen hat (Auszahlung + Verkäufe > Käufe); sonst null (keine Verlierer-Karten).
 // Ein Gewinn durch Verkauf vor dem Ende zählt auch, dann ist die gehandelte Seite nicht zwingend der Battle-Sieger.
+import { condense } from '@cbm/domain/rules/series';
 import { battleWithCreators, ticksOf, tradesOfWalletOnMarket } from '@cbm/db/queries/web';
 
 export interface ShareCreator {
@@ -17,7 +18,7 @@ export interface ShareCard {
   scoreA: number;
   scoreB: number;
   winner: 'A' | 'B';
-  /** gehandelte Seite: der Sieger, wenn ausgezahlt wurde, sonst die Seite mit dem größten Kauf */
+  /** gehandelte Seite: der Sieger, wenn ausgezahlt wurde, sonst die Seite mit dem größten Verkaufsgewinn */
   side: 'A' | 'B';
   /** Einsatz = Σ Käufe (brutto, inkl. Gebühr); Verkäufe zählen in den Gewinn, nicht in den Einsatz (sonst wäre er ≤ 0 möglich) */
   investedE6: bigint;
@@ -57,17 +58,11 @@ export interface ShareBattle {
   creatorB: ShareCreator;
 }
 
-export const SERIES_POINTS = 60;
+export { SERIES_POINTS, condense } from '@cbm/domain/rules/series';
 
-/** Verlauf auf höchstens SERIES_POINTS Punkte verdichten (gleichmäßige Indizes, erster und letzter bleiben). */
-export const condense = <T>(points: T[], max = SERIES_POINTS): T[] => {
-  if (points.length <= max) return points;
-  const out: T[] = [];
-  for (let i = 0; i < max; i++) out.push(points[Math.round((i * (points.length - 1)) / (max - 1))]!);
-  return out;
-};
-
-export const shareCardData = (battle: ShareBattle, trades: ShareTrade[], ticks: { t: number; pModel: number }[]): ShareCard | null => {
+/** series: Wahrscheinlichkeit der Seite A in bps über das Battle. Neue Märkte: Pool-Preis beim Abschluss verdichtet (`markets.series`,
+ *  das, wozu gehandelt wurde); ältere Märkte: Modellwahrscheinlichkeit aus `ticks` (Fallback bis zur Retention). */
+export const shareCardData = (battle: ShareBattle, trades: ShareTrade[], series: { t: number; p: number }[]): ShareCard | null => {
   if (battle.status !== 'resolved' || !battle.winner) return null;
   const sum = (f: (t: ShareTrade) => boolean, pick: (t: ShareTrade) => bigint) => trades.filter(f).reduce((s, t) => s + pick(t), 0n);
   const bought = sum((t) => t.kind === 'buy', (t) => t.collateralE6);
@@ -76,7 +71,9 @@ export const shareCardData = (battle: ShareBattle, trades: ShareTrade[], ticks: 
   const pnlE6 = payoutE6 + soldE6 - bought;
   if (pnlE6 <= 0n) return null;
   const boughtOn = (s: 'A' | 'B') => sum((t) => t.kind === 'buy' && t.side === s, (t) => t.collateralE6);
-  const side: 'A' | 'B' = payoutE6 > 0n ? battle.winner : boughtOn('B') > boughtOn('A') ? 'B' : 'A';
+  const netOn = (s: 'A' | 'B') => sum((t) => t.kind === 'sell' && t.side === s, (t) => t.collateralE6) - boughtOn(s);
+  // ohne Auszahlung kam der Gewinn aus Verkäufen: die Seite mit dem größeren Verkaufsgewinn ist die Karte
+  const side: 'A' | 'B' = payoutE6 > 0n ? battle.winner : netOn('B') > netOn('A') ? 'B' : 'A';
   const boughtSide = boughtOn(side);
   const sharesSide = sum((t) => t.kind === 'buy' && t.side === side, (t) => t.sharesE6);
   if (sharesSide <= 0n) return null;
@@ -85,10 +82,10 @@ export const shareCardData = (battle: ShareBattle, trades: ShareTrade[], ticks: 
   const soldSide = sum((t) => t.kind === 'sell' && t.side === side, (t) => t.collateralE6);
   const soldShares = sum((t) => t.kind === 'sell' && t.side === side, (t) => t.sharesE6);
   const exitPriceBps = soldShares > 0n ? Number((soldSide * 10_000n) / soldShares) : null;
-  const t0 = ticks[0]?.t ?? null;
-  const t1 = ticks[ticks.length - 1]?.t ?? null;
+  const t0 = series[0]?.t ?? null;
+  const t1 = series[series.length - 1]?.t ?? null;
   const span = t0 != null && t1 != null && t1 > t0 ? t1 - t0 : null;
-  const series = condense(ticks).map((k) => ({ x: span ? (k.t - t0!) / span : 0, p: side === 'A' ? k.pModel : 10_000 - k.pModel }));
+  const points = condense(series).map((k) => ({ x: span ? (k.t - t0!) / span : 0, p: side === 'A' ? k.p : 10_000 - k.p }));
   const xOf = (t: number | null) => (span && t != null && t >= t0! && t <= t1! ? (t - t0!) / span : null);
   const entryX = xOf(trades.find((t) => t.kind === 'buy' && t.side === side)?.t ?? null);
   const exitX = xOf(trades.filter((t) => t.kind === 'sell' && t.side === side).at(-1)?.t ?? null);
@@ -109,7 +106,7 @@ export const shareCardData = (battle: ShareBattle, trades: ShareTrade[], ticks: 
     entryPriceBps,
     exitPriceBps,
     sharesE6: sharesSide,
-    series,
+    series: points,
     entryX,
     exitX,
   };
@@ -122,7 +119,10 @@ const creatorOf = (c: { displayId: string; nickname: string; avatar: string | nu
 export const readShareCard = async (battleId: string, wallet: string): Promise<ShareCard | null> => {
   const row = await battleWithCreators(battleId);
   if (!row?.market) return null;
-  const [trades, ticks] = await Promise.all([tradesOfWalletOnMarket(wallet, row.market.pubkey), ticksOf(battleId)]);
+  // Kurve: seit 14.09.2026 beim Abschluss verdichtet am Markt gespeichert (Pool-Preis, überlebt die Tick-Retention);
+  // ältere Märkte ohne `series` aus den Ticks (Modellwahrscheinlichkeit), bis die Retention sie räumt
+  const stored = row.market.series as { t: number; p: number }[] | null;
+  const [trades, series] = await Promise.all([tradesOfWalletOnMarket(wallet, row.market.pubkey), stored ? Promise.resolve(stored) : ticksOf(battleId).then((ts) => ts.map((k) => ({ t: k.t, p: k.pModel })))]);
   if (!trades.length) return null;
   return shareCardData(
     {
@@ -136,6 +136,6 @@ export const readShareCard = async (battleId: string, wallet: string): Promise<S
       creatorB: creatorOf(row.creatorB, row.battle.creatorB),
     },
     trades.map((t) => ({ side: t.side as 'A' | 'B', kind: t.kind as ShareTrade['kind'], sharesE6: t.shares, collateralE6: t.collateral, t: t.t })),
-    ticks,
+    series,
   );
 };

@@ -2,12 +2,13 @@
 // Feed (Regel 13): eine Zeile pro Battle, in unter einer Sekunde lesbar. Sortiert nach
 // Zuschauern. Sparkline nur, wenn die Zeile im Sichtbereich ist.
 import Link from 'next/link';
-import { memo, useEffect, useState } from 'react';
+import { memo, useEffect, useMemo, useState } from 'react';
 import type { BattleSummary, MarketState } from '@cbm/domain/types';
 import { Num } from '../../components/num.tsx';
 import { battleTauS, countdownTone, fmtCents, fmtClock, fmtCompact, fmtE6, fmtInt } from '../../lib/fmt.ts';
 import { useLive } from '../../lib/live-store.tsx';
 import { Avatar } from '../battle/avatar.tsx';
+import { regionCounts, regionName } from './regions.ts';
 import { settledLabel, splitFeed } from './settled.ts';
 import { Sparkline } from './sparkline.tsx';
 import styles from './feed.module.css';
@@ -77,11 +78,28 @@ const Row = memo(function Row({ b, m, now }: { b: BattleSummary; m: MarketState 
   );
 });
 
+const REGION_KEY = 'cbm.feed.region';
+
 export function Feed() {
   const { battles, markets, status, settled: remembered } = useLive();
   const now = useNow(1000);
   const { live, settled } = splitFeed(Object.values(battles), remembered, now);
-  const list = live.sort((x, y) => y.viewers - x.viewers);
+  // Regionsfilter (PLAN §15.8): Feed-Region, in der der Room gefunden wurde; Auswahl bleibt im Browser
+  const [region, setRegion] = useState<string | null>(null);
+  useEffect(() => {
+    try {
+      setRegion(localStorage.getItem(REGION_KEY));
+    } catch {}
+  }, []);
+  const pick = (r: string | null) => {
+    setRegion(r);
+    try {
+      if (r) localStorage.setItem(REGION_KEY, r);
+      else localStorage.removeItem(REGION_KEY);
+    } catch {}
+  };
+  const counts = useMemo(() => regionCounts(live), [live]);
+  const list = live.filter((b) => !region || b.regions.includes(region)).sort((x, y) => y.viewers - x.viewers);
   const open = Object.values(markets).filter((m) => m.status === 'open' || m.status === 'suspended');
   const atStake = open.reduce((s, m) => s + BigInt(m.collateralIn), 0n);
   const noMarket = list.filter((b) => b.status === 'running' && !markets[b.battleId]).length;
@@ -109,6 +127,24 @@ export function Feed() {
           </div>
         </div>
       </header>
+      {(counts.length > 0 || region) && (
+        <nav className={styles.regions} aria-label="Region">
+          <span className={styles.regionsLabel}>Found in</span>
+          <button type="button" className={`${styles.regionChip} ${region === null ? styles.regionOn : ''}`} onClick={() => pick(null)}>
+            All <span className={styles.regionCount}>{live.length}</span>
+          </button>
+          {counts.map(([code, n]) => (
+            <button key={code} type="button" className={`${styles.regionChip} ${region === code ? styles.regionOn : ''}`} onClick={() => pick(region === code ? null : code)} title={regionName(code)}>
+              {code} <span className={styles.regionCount}>{n}</span>
+            </button>
+          ))}
+          {region && !counts.some(([c]) => c === region) && (
+            <button type="button" className={`${styles.regionChip} ${styles.regionOn}`} onClick={() => pick(null)} title={regionName(region)}>
+              {region} <span className={styles.regionCount}>0</span> ×
+            </button>
+          )}
+        </nav>
+      )}
       <div className={styles.scroll}>
         <div className={styles.table}>
           <div className={styles.cols} aria-hidden>
@@ -125,7 +161,7 @@ export function Feed() {
           </div>
           {list.length === 0 ? (
             <div className="empty" style={{ margin: '24px 28px' }}>
-              <div className="display">{status === 'open' ? 'Nothing live' : status === 'connecting' ? 'Connecting' : 'Engine offline'}</div>
+              <div className="display">{status === 'open' ? (region ? `Nothing live in ${regionName(region)}` : 'Nothing live') : status === 'connecting' ? 'Connecting' : 'Engine offline'}</div>
               <div className="meta">
                 {status === 'open' ? 'The engine discovers battles automatically.' : status === 'connecting' ? 'Waiting for the engine …' : 'Start the engine to see live battles.'}{' '}
                 <Link href="/b/demo" className="accent">

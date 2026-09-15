@@ -55,6 +55,7 @@ export const demoFixture = (nowMs = Date.now()): { battle: BattleSummary; market
       streamUrlA: null,
       streamUrlB: null,
       detectedAt: startMs + 4000,
+    regions: ['DE'],
       history,
     },
     market: {

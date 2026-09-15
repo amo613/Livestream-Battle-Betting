@@ -10,7 +10,7 @@ import { Num } from '../../components/num.tsx';
 import { fmtCents, fmtE6, fmtE6Signed, parseE6, pnlClass } from '../../lib/fmt.ts';
 import { signInHref } from '../account/redirect.ts';
 import type { PortfolioPosition } from '../../lib/api-types.ts';
-import { heldSidesOf } from '../../lib/holdings.ts';
+import { closedFromTrades, heldSidesOf } from '../../lib/holdings.ts';
 import { QuoteChangedError, runTx, type ExecuteStep } from './execute.ts';
 import { minOut, previewBuy, previewSell } from './quote.ts';
 import { REFUND_NOTE, voidReasonText } from '../feed/settled.ts';
@@ -24,6 +24,8 @@ export interface OwnTrade {
   collateralE6: bigint;
   /** null = optimistisch, noch nicht bestätigt */
   signature: string | null;
+  /** Einstand der verkauften Anteile (nur bei sell): das Ticket zeigt die Position danach als „Sold“ weiter */
+  costE6?: bigint;
 }
 
 const PRESETS = [10n, 25n, 50n, 100n].map((n) => n * 1_000_000n);
@@ -40,6 +42,7 @@ export function Ticket({
   tauS,
   viewerAddress,
   holdings,
+  trades,
   onHoldings,
   onTrade,
 }: {
@@ -49,6 +52,8 @@ export function Ticket({
   viewerAddress: string | null;
   /** Chain-Bestand in diesem Markt (lib/holdings.ts); die einzige Quelle für „Your position“ und den Verkauf. */
   holdings: PortfolioPosition[];
+  /** Trades dieser Sitzung (Marker im Chart; Verkäufe bleiben als „Sold“ im Ticket sichtbar) */
+  trades: OwnTrade[];
   onHoldings: (rows: PortfolioPosition[]) => void;
   /** Nur für Marker im Chart und das Ereignis-Log, nie für den Bestand. */
   onTrade: (t: OwnTrade) => void;
@@ -61,6 +66,7 @@ export function Ticket({
   const preview = useMemo(() => (market && amountE6 ? previewBuy(market, side, amountE6) : null), [market, side, amountE6]);
   // Jede gehaltene Seite einzeln: eigener Einstand, eigener Wert, eigener Verkauf (wie im Programm).
   const heldSides = useMemo(() => heldSidesOf(holdings), [holdings]);
+  const closed = useMemo(() => closedFromTrades(trades), [trades]);
   const sellPreviews = useMemo(
     () => new Map(heldSides.map((h) => [h.side, market ? previewSell(market, h.side, h.sharesE6) : null] as const)),
     [market, heldSides],
@@ -92,7 +98,7 @@ export function Ticket({
     const t = Date.now();
     const expected = expectedE6 ?? preview.sharesE6;
     try {
-      const { signature, holdings: next } = await runTx(
+      const { signature, holdings: next, trade } = await runTx(
         {
           kind: 'buy',
           address: viewerAddress,
@@ -104,7 +110,8 @@ export function Ticket({
         (step) => setPhase({ step }),
       );
       if (next) onHoldings(next);
-      onTrade({ t, side, kind: 'buy', sharesE6: expected, collateralE6: amountE6, signature });
+      // bestätigte Zahlen aus den Events, sonst die Vorschau (innerhalb der Toleranz)
+      onTrade({ t, side, kind: 'buy', sharesE6: trade ? BigInt(trade.sharesE6) : expected, collateralE6: trade ? BigInt(trade.collateralE6) : amountE6, signature });
     } catch (err) {
       fail(err, 'buy', side);
     }
@@ -118,7 +125,7 @@ export function Ticket({
     const t = Date.now();
     const expected = expectedE6 ?? preview.payoutE6;
     try {
-      const { signature, holdings: next } = await runTx(
+      const { signature, holdings: next, trade } = await runTx(
         {
           kind: 'sell',
           address: viewerAddress,
@@ -130,7 +137,7 @@ export function Ticket({
         (step) => setPhase({ step }),
       );
       if (next) onHoldings(next);
-      onTrade({ t, side: sellSide, kind: 'sell', sharesE6: held.sharesE6, collateralE6: expected, signature });
+      onTrade({ t, side: sellSide, kind: 'sell', sharesE6: held.sharesE6, collateralE6: trade ? BigInt(trade.collateralE6) : expected, signature, costE6: held.costE6 });
     } catch (err) {
       fail(err, 'sell', sellSide);
     }
@@ -253,7 +260,7 @@ export function Ticket({
         <div className="label" style={{ marginBottom: 10 }}>
           Your position
         </div>
-        {heldSides.length > 0 ? (
+        {heldSides.length + closed.length > 0 ? (
           heldSides.map((h) => {
             const sp = sellPreviews.get(h.side) ?? null;
             const pnl = sp ? sp.payoutE6 - h.costE6 : null;
@@ -278,6 +285,25 @@ export function Ticket({
         ) : (
           <div className={`condensed ${styles.posEmpty}`}>Nothing yet</div>
         )}
+        {closed.map((c) => {
+          const pnl = c.payoutE6 - c.costE6;
+          return (
+            <div key={`${c.side}-${c.t}`} className={`${styles.pos} ${styles.posClosed}`}>
+              <div className={styles.line}>
+                <span className={`${styles.posName} ${c.side === 'A' ? 'side-a' : 'side-b'}`}>
+                  <span className="num">{fmtE6(c.sharesE6, 2)}</span> × {nameOf(c.side)}
+                </span>
+                <span className={`num ${styles.k}`}>cost {fmtE6(c.costE6)}</span>
+              </div>
+              <div className={styles.line}>
+                <span className={`num ${styles.v}`}>
+                  sold {fmtE6(c.payoutE6)} <span className={`chip ${c.side === 'A' ? 'chip-a' : 'chip-b'} ${styles.soldChip}`}>Sold</span>
+                </span>
+                <span className={`num ${pnlClass(pnl)}`}>{fmtE6Signed(pnl)}</span>
+              </div>
+            </div>
+          );
+        })}
       </div>
     </div>
   );

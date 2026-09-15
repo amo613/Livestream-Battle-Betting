@@ -1,5 +1,6 @@
 // Market-Lebenszyklus: hört auf den Tracker, entscheidet mit den Domänenregeln (open/suspend/resolve/void),
 // ruft den Keeper, spiegelt den Markt (MarketMirror), schreibt ins Read-Model und pusht Battle-/Market-Records.
+import { condense } from "@cbm/domain/rules/series";
 import { EventEmitter } from "node:events";
 import { OPEN_MIN_TAU_S, shouldOpenMarket, type Settlement } from "@cbm/domain/rules/market";
 import { priorFromRatings, updateElo } from "@cbm/domain/rating/elo";
@@ -93,6 +94,7 @@ export function startMarketService({ keeper, db, l0, signTick }: MarketServiceDe
       finalScoreA: s.a,
       finalScoreB: s.b,
       detectedMs: b.detectedAt,
+      regions: b.regions,
     };
   };
 
@@ -110,6 +112,8 @@ export function startMarketService({ keeper, db, l0, signTick }: MarketServiceDe
       resolvedTx: null as string | null,
       openedMs: m.priceHistory[0]?.t ?? Date.now(),
       updatedMs: Date.now(),
+      // Kurve nur beim Abschluss festhalten (Gewinn-Karte); offene Märkte tragen sie im Spiegel
+      series: m.status === "resolved" || m.status === "void" ? condense(m.priceHistory).map((p) => ({ t: p.t, p: p.pA })) : null,
     };
   };
 

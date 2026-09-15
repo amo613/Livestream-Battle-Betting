@@ -14,8 +14,9 @@ import { signTick } from "@cbm/domain/program/signed-tick";
 import { loadPayer } from "@cbm/domain/solana/payer";
 import { Keypair } from "@solana/web3.js";
 
-/** Ticks und Events wachsen unbegrenzt (≈1 Mio Zeilen/Tag): 30 Tage behalten (PLAN §8), täglich prüfen. */
-const RETENTION_MS = 30 * 86_400_000;
+/** Ticks und Events wachsen um ≈260k Zeilen und 40 MB am Tag. Leser nach dem Battle: die Kalibrierung (braucht Battles, nicht Tage;
+ *  7 Tage ≈ 40k Battles) und die Gewinn-Karte (hat ihre Kurve seit 14.09.2026 am Markt gespeichert). Also 7 Tage (PLAN §8). */
+const RETENTION_MS = 7 * 86_400_000;
 
 const L0 = process.env.MARKET_L0_E6 ? BigInt(process.env.MARKET_L0_E6) : MARKET_L0_E6;
 

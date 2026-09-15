@@ -249,7 +249,9 @@ Design-Tokens werden einmal in `apps/web/app/tokens.css` definiert und nirgendwo
 
 - `creators(user_id pk, display_id, nickname, avatar, rating, battles, wins, updated_at)`
 - `battles(battle_id pk, room_id, creator_a, creator_b, start_ms, end_ms, duration_s, status, winner, void_reason, final_score_a, final_score_b, snapshot_hash)`
-- `ticks(battle_id, t, score_a, score_b, tau, p_model, source)` — nach Tag partitioniert, 30 Tage aufbewahrt (Frist offen, Entscheidung steht aus)
+- `ticks(battle_id, t, score_a, score_b, tau, p_model, source)` — 7 Tage aufbewahrt (14.09.2026, vorher 30). Leser nach dem Battle:
+  nur die Kalibrierung (braucht Battles, nicht Tage; 7 Tage ≈ 40k Battles) und die Gewinn-Karte, die ihre Kurve seit 14.09.2026 als
+  `markets.series` (60 Punkte {t, p}) beim Abschluss mitbekommt
 - `markets(battle_id pk, pubkey, status, l, p_open, p_last, volume, fees, resolved_tx)`
 - `vault_snapshots(t, owned_liquidity, total_shares, nav_per_share, fee_pool, total_locked)` — alle 5 min, Basis für die APR-Anzeige
 - `faucet_grants(user_id, t, tusdc, sol)` — für das 3-pro-6-h-Limit
@@ -782,6 +784,37 @@ Stream-Start = erster FLV-Request; Videobild hängt am TikTok-CDN und schwankt):
 Der Player startet damit rund 40 ms nach den Scripts statt 300 ms später. Messskript und Proxy liegen nicht im Repo
 (Puppeteer aus dem Lighthouse-Cache, `npx lighthouse@12`); Vorgehen: Engine lokal mit `KEEPER=noop` und leerer DB, Web lokal
 mit `NEXT_PUBLIC_WS_URL` auf den Proxy gebaut.
+
+### 15.7 Laufende Märkte nach einem Engine-Neustart übernehmen (offen, vor dem Live-Gang)
+
+**Befund (13.09.2026).** Beim Neustart der Engine (jeder Deploy) kennt der neue Prozess die 20 bis 30 gerade offenen
+Märkte nicht. Er erkennt die Battles im Feed neu, hat aber keinen Spiegel für den bestehenden Markt und kann ihn weder
+bepreisen noch auflösen. Folge heute: der Keeper voidet den Markt (Grund `no_result` beim regulären Weg, `unreachable`
+beim Sweep verwaister Märkte), alle Positionen werden erstattet, das Konto wird geschlossen. Geld ist sicher (dreimal
+geprüft), aber der Trader, der richtig lag, sieht „Refunded · no result“, obwohl das Battle ein Ergebnis hatte, und
+verliert seinen Gewinn. Vor dem Live-Gang verschmerzbar, danach nicht: Deploys nur noch in ruhigen Stunden oder Übernahme.
+
+**Ziel.** Der neue Prozess übernimmt Märkte, deren Battle noch läuft: Markt-Konto von der Chain lesen (`fetchOpenMarkets`
+gibt es), Spiegel aus dem Chain-Stand aufbauen (`syncFromChain` gibt es für den Abgleich), Battle im Tracker weiterführen
+und am Ende regulär auflösen. Offen: Verlauf (`priceHistory`) ist nach dem Neustart leer, die Chart-Backfill-Route liefert
+dann nur den Rest; akzeptabel. Der Sweep verwaister Märkte bleibt für Battles, die es im Feed wirklich nicht mehr gibt.
+
+**Prüfung.** Deploy während laufender Battles: kein `void` mit Grund `no_result` oder `unreachable` in den ersten 10 min
+nach dem Start, die Märkte lösen mit Sieger auf.
+
+### 15.8 Regionsfilter und verkaufte Positionen im Ticket (14.09.2026)
+
+**Region.** Niemand weiß, wo ein Streamer sitzt; wir wissen nur, in welchen der 15 regionalen Feeds (DE, US, PH, ID, BR, MX, TR,
+SA, EG, PK, VN, TH, IQ, MA, GB) der Room beim Scan stand, und das können mehrere sein. Der Scanner hängt diese Codes an den
+Track, der Tracker an das Battle, `BattleSummary.regions` geht über den Socket, `battles.regions` (text[]) in die DB (Migration
+0005). Feed: Chip-Leiste „Found in“ unter dem Kopf mit Anzahl je Region, häufigste zuerst, Auswahl bleibt im Browser
+(`localStorage`), Namen über `Intl.DisplayNames` im Tooltip. Battle-Seite: Codes im Uhr-Streifen neben dem Tick. Regeln in
+`features/feed/regions.ts` (getestet).
+
+**Verkaufte Positionen.** Ein Verkauf verschwindet nicht mehr aus „Your position“: das Ticket zeigt ihn in der Seitenfarbe mit
+Einstand, Erlös, Ergebnis und Chip „Sold“, solange die Seite offen ist. Keine neuen Daten: die Trades der Sitzung liegen schon
+im Speicher der Seite, der Verkauf trägt jetzt den Einstand mit (`OwnTrade.costE6`), Regel `closedFromTrades` in
+`lib/holdings.ts` (getestet).
 
 ## 16. Quellen (Details in den Recherche-Notizen vom 2026-09-03/04)
 Paradigm pm-AMM (2024) und Moallemi et al. (arXiv 2607.17428, 2026); Stern (JASA 1994); Azuro-vAMM- und Cash-out-Doku; Betfair In-Play-Verzögerung; Solana-Fees/Compute-Doku; Anchor-1.0-Notizen; Phantom-Connect-Doku; Kora (Solana Foundation); Helius Commitment Levels; GGL zu Polymarket (2025); Taylor Wessing (2026); Liveline-Repo; Design-Referenzen (Linear, Vercel Geist, Stripe, Polymarket, Kalshi, Hyperliquid, Robinhood, Twitch „Beyond Purple“, Flashscore, Sofascore); KI-Slop-Merkmale (Developers Digest 2026-04, Solo Design 2026-06, 925 Studios 2026-03).
