@@ -9,9 +9,19 @@ import type { TxBuildBody, TxBuildResponse, TxExecuteResponse } from '../../lib/
 
 export type ExecuteStep = 'building' | 'signing' | 'sending' | 'done';
 
+/** Fehler einer API-Route: `code` ist der Programmfehler-Name aus der IDL (Server, lib/program-error.ts) oder ein Routen-Code. */
+export class TxError extends Error {
+  constructor(
+    message: string,
+    readonly code: string | null = null,
+  ) {
+    super(message);
+  }
+}
+
 const readJson = async <T,>(res: Response): Promise<T> => {
-  const json = (await res.json().catch(() => ({}))) as T & { error?: string };
-  if (!res.ok) throw new Error(json.error ?? `Request failed (${res.status})`);
+  const json = (await res.json().catch(() => ({}))) as T & { error?: string; code?: string };
+  if (!res.ok) throw new TxError(json.error ?? `Request failed (${res.status})`, json.code ?? null);
   return json;
 };
 
@@ -58,19 +68,30 @@ export const signWithSession = (address: string, transactionB64: string): string
   return toBase64(tx.serialize({ requireAllSignatures: false }));
 };
 
-/** Fehlertexte, die die Oberfläche versteht (Programmfehler kommen später mit der IDL dazu). */
+/** Sätze je Programmfehler-Code (Server liefert Code und IDL-Text, lib/program-error.ts); ohne Eintrag gilt der IDL-Text. */
+const SENTENCES: Record<string, string> = {
+  NothingToClaim: 'Nothing to claim right now. Your balance is already up to date.',
+  Paused: 'Trading is paused by the operator. Try again later.',
+  MarketPaused: 'This market is paused. Try again in a moment.',
+  MarketClosed: 'This market is closed.',
+  BattleOver: 'The battle is over. Trading is closed.',
+  ExposureCapExceeded: 'House limit reached for this market. Try a smaller size or sell later.',
+  PayoutBelowMinimum: 'The price moved past your tolerance. Confirm the new quote.',
+  SharesBelowMinimum: 'The price moved past your tolerance. Confirm the new quote.',
+  TickExpired: 'The price tick expired before the trade landed. Try again.',
+  StaleTick: 'The price moved. Confirm the new price.',
+  AccountNotInitialized: 'No position on-chain anymore. Most likely it was already paid out automatically.',
+  TokenInsufficientFunds: 'Not enough tUSDC in your wallet. Use the faucet on /account or deposit first.',
+};
+
+/** Text für die Oberfläche: Programmfehler über den Code, der Rest über wenige Nicht-Programm-Muster, sonst die Meldung selbst. */
 export const explainTxError = (err: unknown): string => {
   const message = err instanceof Error ? err.message : String(err);
-  if (/insufficient funds|insufficient lamports/i.test(message)) return 'Not enough SOL for the network fee — use the faucet on /account.';
-  if (/Blockhash expired/i.test(message)) return 'The transaction expired before it was confirmed — nothing was executed. Try again.';
-  if (/not confirmed/i.test(message)) return 'Confirmation is taking too long — the transaction may still land. Check your position before retrying.';
-  if (/TickExpired/.test(message)) return 'The price tick expired before the trade landed. Try again.';
-  if (/stale|tick/i.test(message)) return 'The price moved. Confirm the new price.';
-  if (/AccountNotInitialized/.test(message)) return 'No position on-chain anymore — most likely already paid out automatically.';
-  if (/BattleOver/.test(message)) return 'The battle is over — trading is closed.';
-  if (/ExposureCapExceeded/.test(message)) return 'House limit reached for this market — try a smaller size or sell later.';
-  if (/PayoutBelowMinimum|SharesBelowMinimum/.test(message)) return 'The price moved past your tolerance — confirm the new quote.';
-  // ponytail: Regex auf Fehlertexte; Upgrade-Pfad: Anchor-Error-Codes aus der IDL statt Strings matchen
+  const code = err instanceof TxError ? err.code : null;
+  if (code) return SENTENCES[code] ?? `${message}.`;
+  if (/insufficient lamports|debit an account but found no record/i.test(message)) return 'Not enough SOL for the network fee. Use the faucet on /account.';
+  if (/Blockhash expired/i.test(message)) return 'The transaction expired before it was confirmed. Nothing was executed, try again.';
+  if (/not confirmed/i.test(message)) return 'Confirmation is taking too long. The transaction may still land, check your position before retrying.';
   return message;
 };
 
@@ -94,7 +115,7 @@ export const runTx = async (input: TxBuildBody, onStep?: (step: ExecuteStep) => 
   try {
     return await runOnce(input, onStep, signer);
   } catch (err) {
-    if (!(err instanceof Error) || !/TickExpired/.test(err.message)) throw err;
+    if (!(err instanceof TxError) || err.code !== 'TickExpired') throw err;
     try {
       return await runOnce(input, onStep, signer);
     } catch (again) {
@@ -128,7 +149,7 @@ const runOnce = async (input: TxBuildBody, onStep: ((step: ExecuteStep) => void)
     return result;
   } catch (err) {
     if (err instanceof QuoteChangedError) throw err;
-    if (err instanceof Error && /TickExpired/.test(err.message)) throw err; // runTx wiederholt einmal
+    if (err instanceof TxError && err.code === 'TickExpired') throw err; // runTx wiederholt einmal
     throw new Error(explainTxError(err));
   }
 };

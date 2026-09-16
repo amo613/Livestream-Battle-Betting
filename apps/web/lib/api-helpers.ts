@@ -1,8 +1,8 @@
 // Übernommen aus Solana-Stock-Comparison (ohne Admin-Schutz: gibt es hier nicht).
 import { z } from 'zod';
 
-/** Einheitliches Fehlerformat aller API-Routen: { error } + Status. */
-export const jsonError = (status: number, message: string): Response => Response.json({ error: message }, { status });
+/** Einheitliches Fehlerformat aller API-Routen: { error, code? } + Status. `code` = Programmfehler-Name aus der IDL (lib/program-error.ts). */
+export const jsonError = (status: number, message: string, code?: string): Response => Response.json({ error: message, ...(code ? { code } : {}) }, { status });
 
 type Parsed<S extends z.ZodType> = { ok: true; data: z.output<S> } | { ok: false; response: Response };
 

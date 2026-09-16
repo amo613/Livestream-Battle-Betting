@@ -2,7 +2,8 @@
 // LP-Vault (PLAN.md §5): NAV je Anteil, eigene Anteile/Wert, ausstehende Gebühren, Deposit/
 // Withdraw/Claim mit fester Slippage-Toleranz 1 %, 7-Tage-APR aus Snapshots. Mathe aus @cbm/domain/vault.
 import Link from 'next/link';
-import { useMemo, useState } from 'react';
+import { useRouter } from 'next/navigation';
+import { useMemo, useState, useTransition } from 'react';
 import { navPerShareE6, pendingFees, sharesForDeposit, withdrawQuote, FIRST_DEPOSIT_MIN } from '@cbm/domain/vault/math';
 import type { VaultResponse } from '../../lib/api-types.ts';
 import { solscanTx } from '../../lib/cluster.ts';
@@ -18,6 +19,11 @@ type Phase = { step: 'idle' } | { step: ExecuteStep; signature?: string } | { st
 const STEP_LABEL: Record<ExecuteStep, string> = { building: 'Building …', signing: 'Signing …', sending: 'Sending …', done: 'Confirmed' };
 
 export function VaultPanel({ initial, viewerAddress }: { initial: VaultResponse; viewerAddress: string | null }) {
+  // Chain-Stand kommt nur über die Prop vom Server. Nach jeder eigenen Transaktion (auch einer gescheiterten) rendert
+  // router.refresh() die Seite neu; solange das läuft (isPending), bleiben die Knöpfe gesperrt, damit kein zweiter Claim
+  // gegen die alten Zahlen läuft (Befund 14.09.2026: „Fees pending“ blieb stehen, zweiter Klick lief in NothingToClaim).
+  const router = useRouter();
+  const [isPending, startTransition] = useTransition();
   const [mode, setMode] = useState<Mode>('deposit');
   const [amount, setAmount] = useState('100');
   const [phase, setPhase] = useState<Phase>({ step: 'idle' });
@@ -51,7 +57,7 @@ export function VaultPanel({ initial, viewerAddress }: { initial: VaultResponse;
   const wq = useMemo(() => (v && withdrawShares && v.totalShares > 0n ? withdrawQuote(v, withdrawShares) : null), [v, withdrawShares]);
   const minOut = (x: bigint) => minOutOf(x, tolBps);
 
-  const busy = phase.step === 'building' || phase.step === 'signing' || phase.step === 'sending';
+  const busy = phase.step === 'building' || phase.step === 'signing' || phase.step === 'sending' || isPending;
   const firstMin = v && v.totalShares === 0n ? FIRST_DEPOSIT_MIN : initial.vault ? BigInt(initial.vault.minDepositE6) : 0n;
 
   const run = async (body: Parameters<typeof runTx>[0]) => {
@@ -60,6 +66,8 @@ export function VaultPanel({ initial, viewerAddress }: { initial: VaultResponse;
       setPhase({ step: 'done', signature });
     } catch (err) {
       setPhase({ step: 'error', message: err instanceof Error ? err.message : 'Failed' });
+    } finally {
+      startTransition(() => router.refresh()); // auch nach einem Fehler: der Chain-Stand ist dann meist der Grund (z. B. schon abgeholt)
     }
   };
 

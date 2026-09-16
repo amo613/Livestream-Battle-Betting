@@ -5,7 +5,14 @@ import { db } from '../client.ts';
 import { battles, creatorClaims, creators, faucetGrants, markets, ticks, trades, vaultSnapshots } from '../schema.ts';
 
 /** Vault-Snapshots ab Zeitpunkt (Basis für NAV-Chart und 7-Tage-APR). */
-export const vaultSnapshotsSince = (sinceMs: number) => db.select().from(vaultSnapshots).where(gte(vaultSnapshots.t, sinceMs)).orderBy(vaultSnapshots.t);
+/** Älteste und neueste Momentaufnahme seit `sinceMs` (7-Tage-APR braucht nur die beiden Enden, nicht ~2.000 Zeilen). */
+export const vaultSnapshotBounds = async (sinceMs: number) => {
+  const [first, last] = await Promise.all([
+    db.select().from(vaultSnapshots).where(gte(vaultSnapshots.t, sinceMs)).orderBy(vaultSnapshots.t).limit(1),
+    db.select().from(vaultSnapshots).where(gte(vaultSnapshots.t, sinceMs)).orderBy(desc(vaultSnapshots.t)).limit(1),
+  ]);
+  return { first: first[0] ?? null, last: last[0] ?? null };
+};
 
 /** Trades (inkl. Claims als kind 'claim') aller Wallets eines Nutzers, neueste zuerst. */
 export const tradesOf = (users: string[]) =>

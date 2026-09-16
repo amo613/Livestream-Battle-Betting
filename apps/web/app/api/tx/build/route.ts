@@ -63,10 +63,10 @@ export const POST = withErrors(async (request) => {
         const side = sideName === 'A' ? 1 : 2;
         const [market, signed] = await Promise.all([fetchMarket(ctx.program, battleId), fetchSignedTick(battleId)]);
         if (!market) return jsonError(404, 'Market does not exist on-chain');
-        if (market.status !== 0 || market.halted) return jsonError(409, market.status === 1 || market.halted ? 'Market paused' : 'Market is closed');
+        if (market.status !== 0 || market.halted) return market.status === 1 || market.halted ? jsonError(409, 'Market paused', 'MarketPaused') : jsonError(409, 'Market is closed', 'MarketClosed');
         if (!signed.ok) {
           if (signed.reason === 'unavailable') return jsonError(503, 'Price feed unavailable right now. Try again in a moment.');
-          return jsonError(409, signed.reason === 'unknown_market' ? 'Market is closed' : 'Market paused');
+          return signed.reason === 'unknown_market' ? jsonError(409, 'Market is closed', 'MarketClosed') : jsonError(409, 'Market paused', 'MarketPaused');
         }
         const input = { owner, sessionKey, battleId, side: side as 1 | 2 };
         const minOut = BigInt(b.minOutE6 ?? '0');

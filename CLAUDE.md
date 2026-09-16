@@ -79,6 +79,9 @@ der minimale Code, der funktioniert.
   Markt-Deckel `KEEPER_MAX_OPEN` (Railway: 28; bei 30 kamen zu oft 429), Tracking-Deckel = Markt-Deckel + 10.
   Gebührenparameter leben im Config-Account UND in `CONFIG_PARAMS` (Spiegel, Web-Quote): nach jeder Änderung
   `scripts/update-config.ts` fahren, sonst weichen Quote und Chain ab.
+- Programmfehler übersetzt NUR der Server (`apps/web/lib/program-error.ts`, Execute-Route): Simulations-Log, On-chain-Fehler und
+  SPL-Token-Log werden über die IDL zu `{ error, code }`; der Client (`explainTxError`) wählt den Satz nur nach `code`. Keine Regex
+  auf Fehlertexte im Browser (15.09.2026, vorher verdeckte `/stale|tick/i` jeden Trade-Fehler).
 - Web-App lokal auf Port 3200, Engine (WebSocket + History-Route, keine UI) auf 3210. Privy Allowed Origins: `http://localhost:3200`
   und die Railway-Domain.
 

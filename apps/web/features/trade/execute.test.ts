@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createSessionKey } from '../../lib/session-key.ts';
-import { quoteBelowMin, runTx, withSession, type OwnerSigner } from './execute.ts';
+import { TxError, explainTxError, quoteBelowMin, runTx, withSession, type OwnerSigner } from './execute.ts';
 
 const memory = () => {
   const m = new Map<string, string>();
@@ -54,7 +54,7 @@ describe('runTx bei TickExpired', () => {
       calls.push(url);
       if (url === '/api/tx/build') return json({ transaction: 'AA==', lastValidBlockHeight: 1, signer: 'owner', quote: { outE6: '100', feeE6: '1' } });
       sends += 1;
-      return sends === 1 ? json({ error: 'Simulation failed: Error Code: TickExpired. Error Number: 6031' }, 400) : json({ signature: 'sig-2' });
+      return sends === 1 ? json({ error: 'Tick expired', code: 'TickExpired' }, 409) : json({ signature: 'sig-2' });
     });
     const res = await runTx({ ...buy, minOutE6: '90' }, undefined, signer);
     expect(res.signature).toBe('sig-2');
@@ -68,7 +68,7 @@ describe('runTx bei TickExpired', () => {
         builds += 1;
         return json({ transaction: 'AA==', lastValidBlockHeight: 1, signer: 'owner' });
       }
-      return json({ error: 'Error Code: TickExpired.' }, 400);
+      return json({ error: 'Tick expired', code: 'TickExpired' }, 409);
     });
     await expect(runTx(buy, undefined, signer)).rejects.toThrow(/tick expired/i);
     expect(builds).toBe(2);
@@ -81,9 +81,24 @@ describe('runTx bei TickExpired', () => {
         builds += 1;
         return json({ transaction: 'AA==', lastValidBlockHeight: 1, signer: 'owner' });
       }
-      return json({ error: 'Error Code: SharesBelowMinimum.' }, 400);
+      return json({ error: 'Shares below minimum', code: 'SharesBelowMinimum' }, 409);
     });
     await expect(runTx(buy, undefined, signer)).rejects.toThrow(/past your tolerance/);
     expect(builds).toBe(1);
+  });
+});
+
+describe('explainTxError', () => {
+  it('Programmfehler über den Code: eigener Satz, sonst der IDL-Text', () => {
+    expect(explainTxError(new TxError('Nothing to claim', 'NothingToClaim'))).toBe('Nothing to claim right now. Your balance is already up to date.');
+    expect(explainTxError(new TxError('Protocol is paused', 'Paused'))).toBe('Trading is paused by the operator. Try again later.');
+    expect(explainTxError(new TxError('Market paused', 'MarketPaused'))).toBe('This market is paused. Try again in a moment.');
+    expect(explainTxError(new TxError('Vault below the reserve floor', 'SomethingNew'))).toBe('Vault below the reserve floor.');
+  });
+  it('Nicht-Programm-Fehler über wenige Muster, alles andere unverändert und ungekürzt', () => {
+    expect(explainTxError(new Error('Blockhash expired before confirmation'))).toBe('The transaction expired before it was confirmed. Nothing was executed, try again.');
+    expect(explainTxError(new Error('Attempt to debit an account but found no record of a prior credit'))).toBe('Not enough SOL for the network fee. Use the faucet on /account.');
+    const long = 'x'.repeat(400);
+    expect(explainTxError(new Error(long))).toBe(long);
   });
 });

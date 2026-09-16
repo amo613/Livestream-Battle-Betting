@@ -2,7 +2,7 @@
 // Wahrheit für Guthaben), Historie und Leaderboard aus dem Read-Model (trades), Snapshots aus der DB.
 import { PublicKey } from '@solana/web3.js';
 import { fetchLpPosition, fetchVault } from '@cbm/domain/program/reader';
-import { marketsByPubkeys, tradesOf, tradesOnFinalizedMarkets, vaultSnapshotsSince } from '@cbm/db/queries/web';
+import { marketsByPubkeys, tradesOf, tradesOnFinalizedMarkets, vaultSnapshotBounds } from '@cbm/db/queries/web';
 import { realizedByMarket, type RealizedMarket, type RealizedTrade } from '@cbm/domain/rules/realized';
 import { rankUsers, type RankPeriod, type RankTrade } from '@cbm/domain/rules/ranking';
 import type { LeaderboardResponse, PortfolioResponse, VaultResponse } from './api-types.ts';
@@ -35,14 +35,12 @@ export const readPortfolio = async (_userId: string, addresses: string[]): Promi
 
 export const readVault = async (address: string | null): Promise<VaultResponse> => {
   const program = getProgram();
-  const [vault, position, snapshots] = await Promise.all([
+  const [vault, position, { first, last }] = await Promise.all([
     fetchVault(program),
     address ? fetchLpPosition(program, new PublicKey(address)) : Promise.resolve(null),
-    vaultSnapshotsSince(Date.now() - 7 * 86_400_000),
+    vaultSnapshotBounds(Date.now() - 7 * 86_400_000),
   ]);
   let apr7d: number | null = null;
-  const first = snapshots[0];
-  const last = snapshots[snapshots.length - 1];
   if (first && last && last.t - first.t >= 86_400_000 && first.navPerShare > 0n) {
     const growth = Number(last.navPerShare) / Number(first.navPerShare) - 1;
     apr7d = (growth * 365 * 86_400_000) / (last.t - first.t) * 100;
@@ -71,7 +69,6 @@ export const readVault = async (address: string | null): Promise<VaultResponse> 
         }
       : null,
     apr7d,
-    snapshots: snapshots.map((s) => ({ t: s.t, navPerShareE6: s.navPerShare.toString() })),
   };
 };
 

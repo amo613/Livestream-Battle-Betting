@@ -108,7 +108,6 @@ export interface VaultResponse {
   } | null;
   /** 7-Tage-APR in Prozent aus vault_snapshots, null ohne ausreichende Historie */
   apr7d: number | null;
-  snapshots: { t: number; navPerShareE6: string }[];
 }
 
 export interface LeaderboardRow {

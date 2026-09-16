@@ -9,6 +9,7 @@ import { jsonError, parseBody, withErrors } from '../../../../lib/api-helpers.ts
 import type { TxExecuteResponse } from '../../../../lib/api-types.ts';
 import { getViewer } from '../../../../lib/auth.ts';
 import { readHoldingsForMarket } from '../../../../lib/positions.ts';
+import { programFailureOf } from '../../../../lib/program-error.ts';
 import { confirmByPolling, getDevnetConnection } from '../../../../lib/solana.ts';
 
 export const dynamic = 'force-dynamic';
@@ -26,8 +27,16 @@ export const POST = withErrors(async (request) => {
 
   const connection = getDevnetConnection();
   const raw = Buffer.from(body.data.signedTransaction, 'base64');
-  const signature = await connection.sendRawTransaction(raw, { skipPreflight: false, maxRetries: 3 });
-  await confirmByPolling(connection, signature, body.data.lastValidBlockHeight);
+  let signature: string;
+  try {
+    signature = await connection.sendRawTransaction(raw, { skipPreflight: false, maxRetries: 3 });
+    await confirmByPolling(connection, signature, body.data.lastValidBlockHeight);
+  } catch (err) {
+    // Programmfehler (Simulation oder on-chain) als Code + IDL-Text; alles andere bleibt ein 500 über withErrors
+    const failure = programFailureOf(err);
+    if (!failure) throw err;
+    return jsonError(409, failure.message, failure.code);
+  }
   // Historie aus den Events der bestätigten Tx; Fehler hier ändern nichts an der Chain.
   const { touched, rows } = await recordTradesFromChain(connection, signature).catch((err) => {
     console.warn('[tx/execute] Trade nicht gespeichert:', err);
